@@ -11,6 +11,12 @@ $(BIN)/garden_sim: device/garden_sim.c device/device.c common/net.c | $(BIN)
 $(BIN)/controller: controller/controller.c controller/garden_store.c common/net.c | $(BIN)
 	$(CC) $(CFLAGS) -Icontroller -o $@ $^
 
+$(BIN)/test_garden_store: tests/test_garden_store.c controller/garden_store.c controller/garden_store.h | $(BIN)
+	$(CC) $(CFLAGS) -Icontroller -o $@ tests/test_garden_store.c controller/garden_store.c
+
+test: $(BIN)/test_garden_store
+	./$(BIN)/test_garden_store
+
 $(BIN):
 	mkdir -p $(BIN)
 
@@ -21,4 +27,4 @@ clean:
 reset-data:
 	rm -rf state logs data
 
-.PHONY: all clean reset-data
+.PHONY: all clean reset-data test
