@@ -592,8 +592,26 @@ static void menu_set_params(void){
     char msg[MAX_LINE];
 
     printf(" 1. Thiet lap thong so\n"
-           " 2. Khoi tao lai thong so mac dinh\n");
+           " 2. Khoi tao lai thong so mac dinh\n"
+           " 3. Xoa lich tuoi / chieu sang\n");
     int c = read_int("Lua chon: ", 0);
+    if (c == 3) {
+        if (strcmp(d->type, TYPE_PUMP) != 0 && strcmp(d->type, TYPE_LIGHT) != 0) {
+            printf("Chi bom tuoi va den quang hop co lich de xoa.\n");
+            return;
+        }
+        char confirm[8];
+        read_line("Xoa toan bo lich cua thiet bi nay? (y/n): ", confirm, sizeof(confirm));
+        if (strcmp(confirm, "y") != 0 && strcmp(confirm, "Y") != 0) {
+            printf("Da huy xoa lich.\n");
+            return;
+        }
+        int code = device_call(d, msg, sizeof(msg), "SET %s times=none", d->token);
+        print_result(code, msg);
+        if (code == RC_OK && strcmp(d->type, TYPE_PUMP) == 0)
+            printf("Bom van tuoi tu dong khi do am duoi Hmin va van cho phep tuoi truc tiep.\n");
+        return;
+    }
     if (c == 2) {
         int code = device_call(d, msg, sizeof(msg), "RESET %s", d->token);
         print_result(code, msg);

@@ -110,6 +110,61 @@ Mã lỗi: `400` sai cú pháp/tham số, `401` token không hợp lệ, `403` s
 | Ghi log hoạt động trên mỗi thiết bị | `logs/<ID>.log`; xem từ app bằng menu 9 (`LOG`) |
 | Quản lý thông tin vườn cây | Menu 1: tạo/xoá vườn, xem chi tiết, chuyển/xoá thiết bị; lưu ở `data/gardens.txt` |
 
+## Cập nhật giai đoạn: chỉnh sửa thông tin vườn
+
+Trong **1. Quản lý vườn cây → 7. Sửa tên / vị trí vườn**, chọn vườn rồi nhập
+tên và vị trí mới. Bỏ trống một trường để giữ giá trị hiện tại.
+
+- Tên vườn phải duy nhất, không chứa khoảng trắng, tối đa 31 byte.
+- Vị trí/mô tả tối đa 63 byte; cả hai trường không được chứa `|` hoặc xuống dòng
+  vì dữ liệu được lưu theo từng dòng, phân tách bằng `|`. Với tiếng Việt UTF-8,
+  một ký tự có thể chiếm nhiều byte.
+- Khi đổi tên, mọi thiết bị thuộc vườn được cập nhật tên vườn tương ứng;
+  ID thiết bị, địa chỉ, cổng và token xác thực được giữ nguyên.
+- Dữ liệu được lưu vào `data/gardens.txt` (hoặc thư mục chỉ định bằng `-d`).
+  Nếu không ghi được file, ứng dụng báo rõ thay đổi mới chỉ nằm trong bộ nhớ.
+
+Demo: tạo vườn `Rau`, thêm thiết bị và kết nối, sau đó sửa thành `RauMoi`
+với vị trí `Ban cong`. Xem danh sách/chi tiết vườn và khởi động lại controller
+để xác nhận thông tin mới vẫn còn. Thử đổi sang tên một vườn khác đã có để
+kiểm tra thao tác bị từ chối và thông tin cũ được giữ nguyên.
+
+### Xóa lịch tưới / chiếu sáng
+
+Chọn **6. Thiết lập thông số → chọn thiết bị → 3. Xóa lịch tưới / chiếu sáng**,
+sau đó xác nhận `y`. Chức năng chỉ áp dụng cho bơm tưới và đèn, gửi lệnh
+`SET <token> times=none` và giữ nguyên các thông số còn lại. Bơm vẫn tưới
+khi độ ẩm dưới Hmin; điều khiển trực tiếp vẫn hoạt động. Chọn `n` để hủy.
+
+Kiểm thử tích hợp riêng: `python3 tests/test_clear_schedule.py` sau `make all`.
+Kiểm thử chạy simulator và controller thật với cấu hình, cổng và dữ liệu tạm.
+
+### Kiểm thử quản lý vườn
+
+Chạy trên Linux/Ubuntu hoặc WSL có GCC và Make (mã nguồn dùng socket POSIX):
+
+```bash
+cd project
+make all
+make test
+```
+
+Kiểm thử dùng file tạm riêng trong `/tmp`, không sửa dữ liệu vườn đang dùng.
+Bao phủ đổi tên nhiều thiết bị, giữ token/địa chỉ/cổng, đổi riêng vị trí,
+vườn rỗng, tên trùng, ký tự phân tách, dữ liệu quá dài và lưu/đọc lại file.
+
+### Đánh giá hiện trạng và phần tiếp theo
+
+Mã hiện tại đã có quét UDP, server TCP dùng `poll()`, xử lý luồng,
+xác thực/token, đổi mật khẩu, bật/tắt, thiết lập và điều khiển trực tiếp
+bốn loại thiết bị, cơ chế tự động, log và lưu danh sách vườn.
+Đây là đánh giá dựa trên mã nguồn, chưa phải xác nhận toàn bộ tiêu chí chấm điểm.
+Đợt này đã biên dịch hai chương trình và kiểm thử phần sửa vườn.
+
+Các đợt tiếp theo nên tập trung kiểm thử tích hợp: TCP bị chia/gộp thông điệp,
+quét nhiều tiến trình, hai ứng dụng xác thực và đổi mật khẩu, điều kiện biên
+Hmin/Hmax, lịch đèn qua nửa đêm và khôi phục sau khi khởi động lại thiết bị.
+
 ## Cấu trúc mã nguồn
 
 ```
