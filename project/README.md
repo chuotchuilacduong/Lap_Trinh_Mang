@@ -153,13 +153,51 @@ Kiểm thử dùng file tạm riêng trong `/tmp`, không sửa dữ liệu vư�
 Bao phủ đổi tên nhiều thiết bị, giữ token/địa chỉ/cổng, đổi riêng vị trí,
 vườn rỗng, tên trùng, ký tự phân tách, dữ liệu quá dài và lưu/đọc lại file.
 
-### Đánh giá hiện trạng và phần tiếp theo
+## Thống kê tài nguyên theo vườn
+
+Chọn **1. Quản lý vườn cây → 8. Thống kê tài nguyên vườn**, sau đó chọn vườn.
+Ứng dụng đọc `INFO` từ các thiết bị đã xác thực trong vườn và hiển thị:
+
+- Tổng nước từ các bơm tưới (`total_water`, lít).
+- Tổng phân NPK đã bón (`total_fert`, gam).
+- Tổng điện năng của đèn quang hợp (`energy_wh`, Wh).
+- Số thiết bị đọc được thông tin và số thiết bị đóng góp vào từng tổng.
+
+Thiết bị đang tắt vẫn có thể cung cấp bộ đếm qua `INFO`. Thiết bị mất kết nối,
+chưa xác thực, token hết hiệu lực hoặc trả sai ID/loại được báo và bỏ qua.
+Các số liệu thiếu, âm, không hữu hạn hoặc sai định dạng không được cộng.
+Nếu chỉ đọc được một phần, tổng được đánh dấu **CHƯA ĐẦY ĐỦ**; nếu không có
+số liệu hợp lệ, hiển thị **chưa có dữ liệu**, không hiển thị một tổng bằng 0.
+Token hết hiệu lực được xóa để người dùng kết nối lại theo cơ chế sẵn có.
+
+Đây là tổng các bộ đếm từ lúc từng thiết bị khởi động, không phải báo cáo theo ngày.
+Tổng nước chỉ gồm bơm tưới; nước dùng hòa phân chưa được tính vì `INFO` của
+bộ bón phân hiện chỉ cung cấp tổng gam phân. Các thiết bị được đọc lần lượt,
+nên số liệu không phải ảnh chụp đồng thời của cả vườn.
+
+Demo: kết nối một bơm và bộ bón phân, dùng menu 7 để tưới 2 lít, bón 4 lít
+dung dịch với nồng độ 2 g/lít, rồi mở thống kê. Phần hoạt động trực tiếp này
+đóng góp 2 lít nước và 8 gam phân; các hoạt động tự động có thể làm tổng tăng thêm.
+Thử dừng một simulator để xem báo cáo thiếu dữ liệu.
+
+Chạy toàn bộ kiểm thử hiện có từ thư mục `project` trên Linux/WSL:
+
+```bash
+make all test test-integration
+```
+
+`test-integration` cần Python 3 (chỉ thư viện chuẩn). Bao gồm kiểm thử xóa lịch,
+thống kê từ simulator/controller thật, cộng nhiều bơm, lọc theo vườn, vườn rỗng,
+thiết bị mất kết nối/chưa xác thực, token hết hiệu lực và phản hồi không hợp lệ.
+Các kiểm thử dùng dữ liệu tạm riêng, không sửa dữ liệu chạy thật.
+
+## Đánh giá hiện trạng và phần tiếp theo
 
 Mã hiện tại đã có quét UDP, server TCP dùng `poll()`, xử lý luồng,
 xác thực/token, đổi mật khẩu, bật/tắt, thiết lập và điều khiển trực tiếp
 bốn loại thiết bị, cơ chế tự động, log và lưu danh sách vườn.
 Đây là đánh giá dựa trên mã nguồn, chưa phải xác nhận toàn bộ tiêu chí chấm điểm.
-Đợt này đã biên dịch hai chương trình và kiểm thử phần sửa vườn.
+Các kiểm thử hiện có bao phủ sửa vườn, xóa lịch và thống kê tài nguyên.
 
 Các đợt tiếp theo nên tập trung kiểm thử tích hợp: TCP bị chia/gộp thông điệp,
 quét nhiều tiến trình, hai ứng dụng xác thực và đổi mật khẩu, điều kiện biên

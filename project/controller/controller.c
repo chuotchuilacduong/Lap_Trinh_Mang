@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <errno.h>
+#include <math.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <time.h>
@@ -132,7 +134,10 @@ static int device_call(CDevice *d, char *msg, size_t sz, const char *fmt, ...){
     va_end(ap);
 
     Link l;
-    if (link_open(d, &l) < 0) return -1;
+    if (link_open(d, &l) < 0) {
+        snprintf(msg, sz, "Khong ket noi duoc toi thiet bi %s", d->id);
+        return -1;
+    }
     int code = link_request(&l, msg, sz, cmd);
     link_close(&l);
     if (code == RC_UNAUTHORIZED) handle_unauthorized(d);
@@ -372,6 +377,85 @@ static void show_garden(Garden *g){
     }
 }
 
+/* Chi cong cac chi so huu han, khong am tu INFO cua dung thiet bi. */
+static int add_resource(const KV *kv, int n, const char *key, double *total){
+    const char *value = kv_get(kv, n, key);
+    char *end;
+    errno = 0;
+    double amount = strtod(value, &end);
+    if (end == value || *end != '\0' || errno == ERANGE || !isfinite(amount) ||
+        amount < 0 || !isfinite(*total + amount)) return -1;
+    *total += amount;
+    return 0;
+}
+
+static void show_garden_resources(Garden *g){
+    struct {
+        const char *type, *key, *label, *unit;
+        double total;
+        int expected, received;
+    } resources[] = {
+        { TYPE_PUMP, "total_water", "Nuoc tu cac bom tuoi", "lit", 0, 0, 0 },
+        { TYPE_FERTILIZER, "total_fert", "Phan bon NPK", "g", 0, 0, 0 },
+        { TYPE_LIGHT, "energy_wh", "Dien den quang hop", "Wh", 0, 0, 0 },
+    };
+    int count = store_count_devices(g->name), read = 0;
+    printf("\n=== THONG KE TAI NGUYEN VUON %s (%s) ===\n", g->name, g->location);
+    if (count == 0) {
+        printf("Vuon chua co thiet bi.\n");
+        return;
+    }
+    for (int i = 0; i < g_ndevices; i++) {
+        CDevice *d = &g_devices[i];
+        if (strcmp(d->garden, g->name) != 0) continue;
+        int resource = -1;
+        for (size_t j = 0; j < sizeof(resources) / sizeof(resources[0]); j++) {
+            if (strcmp(d->type, resources[j].type) == 0) {
+                resource = (int)j;
+                resources[j].expected++;
+                break;
+            }
+        }
+        if (!d->token[0]) {
+            printf("  %s: chua xac thuc, hay ket noi thiet bi.\n", d->id);
+            continue;
+        }
+        char msg[MAX_LINE];
+        int code = device_call(d, msg, sizeof(msg), "INFO %s", d->token);
+        if (code != RC_OK) {
+            printf("  %s: khong lay duoc du lieu (%d).\n", d->id, code);
+            continue;
+        }
+        KV kv[MAX_KV];
+        int n = parse_kv(msg, kv, MAX_KV);
+        if (strcmp(kv_get(kv, n, "id"), d->id) != 0 ||
+            strcmp(kv_get(kv, n, "type"), d->type) != 0) {
+            printf("  %s: phan hoi khong khop ID/loai thiet bi, bo qua.\n", d->id);
+            continue;
+        }
+        read++;
+        if (resource >= 0) {
+            if (add_resource(kv, n, resources[resource].key, &resources[resource].total) == 0)
+                resources[resource].received++;
+            else
+                printf("  %s: thieu hoac sai chi so %s, bo qua chi so.\n", d->id, resources[resource].key);
+        }
+    }
+    printf("Doc duoc thong tin: %d/%d thiet bi.\n", read, count);
+    for (size_t i = 0; i < sizeof(resources) / sizeof(resources[0]); i++) {
+        printf("  %s: ", resources[i].label);
+        if (resources[i].expected == 0) printf("khong co thiet bi.\n");
+        else if (resources[i].received == 0)
+            printf("chua co du lieu (0/%d thiet bi).\n", resources[i].expected);
+        else
+            printf("%.1f %s (%d/%d thiet bi)%s\n", resources[i].total, resources[i].unit,
+                   resources[i].received, resources[i].expected,
+                   resources[i].received < resources[i].expected ? " - CHUA DAY DU" : "");
+    }
+    printf("Chi cong chi so doc duoc; moi thiet bi tinh tu luc khoi dong, khong phai theo ngay.\n"
+           "Nuoc chi gom cac bom tuoi, khong gom nuoc hoa phan.\n");
+}
+
 static void edit_garden(void){
     Garden *g = choose_garden(0);
     if (g == NULL) return;
@@ -402,6 +486,7 @@ static void menu_gardens(void){
                " 5. Xoa thiet bi khoi vuon\n"
                " 6. Xoa vuon\n"
                " 7. Sua ten / vi tri vuon\n"
+               " 8. Thong ke tai nguyen vuon\n"
                " 0. Quay lai\n");
         int c = read_int("Lua chon: ", -1);
         Garden *g;
@@ -447,6 +532,9 @@ static void menu_gardens(void){
             break;
         case 7:
             edit_garden();
+            break;
+        case 8:
+            if ((g = choose_garden(0)) != NULL) show_garden_resources(g);
             break;
         default:
             printf("Lua chon khong hop le\n");

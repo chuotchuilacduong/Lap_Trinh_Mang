@@ -1,6 +1,7 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -O2 -Icommon
 LDLIBS = -lm
+PYTHON ?= python3
 BIN = bin
 
 all: $(BIN)/garden_sim $(BIN)/controller
@@ -17,6 +18,10 @@ $(BIN)/test_garden_store: tests/test_garden_store.c controller/garden_store.c co
 test: $(BIN)/test_garden_store
 	./$(BIN)/test_garden_store
 
+test-integration: all
+	$(PYTHON) tests/test_clear_schedule.py
+	$(PYTHON) tests/test_garden_resources.py
+
 $(BIN):
 	mkdir -p $(BIN)
 
@@ -27,4 +32,4 @@ clean:
 reset-data:
 	rm -rf state logs data
 
-.PHONY: all clean reset-data test
+.PHONY: all clean reset-data test test-integration
