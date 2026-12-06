@@ -191,13 +191,36 @@ thống kê từ simulator/controller thật, cộng nhiều bơm, lọc theo v�
 thiết bị mất kết nối/chưa xác thực, token hết hiệu lực và phản hồi không hợp lệ.
 Các kiểm thử dùng dữ liệu tạm riêng, không sửa dữ liệu chạy thật.
 
+## Bật/tắt toàn bộ thiết bị trong vườn
+
+Chọn **1. Quản lý vườn cây → 9. Bật / tắt toàn bộ thiết bị trong vườn**,
+chọn vườn, chọn bật hoặc tắt rồi nhập `y` để xác nhận. Nhập `n` để hủy;
+chưa xác nhận thì ứng dụng chưa gửi lệnh đến thiết bị.
+
+- Chỉ tác động đến thiết bị thuộc vườn được chọn, bao gồm cả cảm biến.
+- Kiểm tra ID/loại qua `INFO` trước khi gửi `POWER` để tránh điều khiển nhầm
+  khi địa chỉ cũ trỏ sang một thiết bị khác.
+- Bỏ qua thiết bị chưa xác thực; thiết bị mất kết nối hoặc token hết hiệu lực
+  được báo lỗi nhưng không ngăn việc xử lý các thiết bị tiếp theo.
+- Hiển thị kết quả từng thiết bị và tổng số thành công, thất bại, bỏ qua.
+- Giữ nguyên các thông số và lịch đã lưu. Khi bật trở lại, cơ chế tự động và
+  lịch hoạt động tiếp tục theo logic hiện có của thiết bị.
+
+Các lệnh được gửi lần lượt, không phải một thao tác đồng thời. Nếu một thiết bị
+thất bại, các thiết bị đã thành công giữ trạng thái mới; ứng dụng không hoàn tác.
+Không dùng kết quả thành công của một phần thiết bị để kết luận cả vườn đã tắt.
+
+Kiểm thử: `make test-integration` đã bao gồm `tests/test_garden_power.py`,
+kiểm tra bật/tắt với simulator thật, giữ thông số, không ảnh hưởng vườn khác,
+hủy thao tác, token hết hạn, thiết bị không phản hồi và phản hồi sai danh tính.
+
 ## Đánh giá hiện trạng và phần tiếp theo
 
 Mã hiện tại đã có quét UDP, server TCP dùng `poll()`, xử lý luồng,
 xác thực/token, đổi mật khẩu, bật/tắt, thiết lập và điều khiển trực tiếp
 bốn loại thiết bị, cơ chế tự động, log và lưu danh sách vườn.
 Đây là đánh giá dựa trên mã nguồn, chưa phải xác nhận toàn bộ tiêu chí chấm điểm.
-Các kiểm thử hiện có bao phủ sửa vườn, xóa lịch và thống kê tài nguyên.
+Các kiểm thử hiện có bao phủ sửa vườn, xóa lịch, thống kê tài nguyên và bật/tắt theo vườn.
 
 Các đợt tiếp theo nên tập trung kiểm thử tích hợp: TCP bị chia/gộp thông điệp,
 quét nhiều tiến trình, hai ứng dụng xác thực và đổi mật khẩu, điều kiện biên

@@ -456,6 +456,67 @@ static void show_garden_resources(Garden *g){
            "Nuoc chi gom cac bom tuoi, khong gom nuoc hoa phan.\n");
 }
 
+static void power_garden(Garden *g){
+    int count = store_count_devices(g->name);
+    if (count == 0) {
+        printf("Vuon chua co thiet bi.\n");
+        return;
+    }
+    printf("\n=== BAT / TAT THIET BI VUON %s ===\n", g->name);
+    print_device_table(g->name);
+    int action = read_int("1. Bat tat ca   2. Tat tat ca   0. Huy: ", 0);
+    if (action == 0) return;
+    if (action != 1 && action != 2) {
+        printf("Lua chon khong hop le.\n");
+        return;
+    }
+    const char *power = action == 1 ? "ON" : "OFF";
+    char confirm[MAX_LINE];
+    printf("Yeu cau %s cho %d thiet bi trong vuon %s.\n", power, count, g->name);
+    if (action == 1)
+        printf("Khi bat, cac co che tu dong va lich da luu se hoat dong tro lai.\n");
+    read_line("Xac nhan thuc hien? (y/n): ", confirm, sizeof(confirm));
+    if (strcmp(confirm, "y") != 0 && strcmp(confirm, "Y") != 0) {
+        printf("Da huy bat/tat vuon, khong gui lenh.\n");
+        return;
+    }
+
+    int success = 0, failed = 0, skipped = 0;
+    for (int i = 0; i < g_ndevices; i++) {
+        CDevice *d = &g_devices[i];
+        if (strcmp(d->garden, g->name) != 0) continue;
+        if (!d->token[0]) {
+            printf("  %s: bo qua, chua xac thuc.\n", d->id);
+            skipped++;
+            continue;
+        }
+        char msg[MAX_LINE];
+        /* Kiem tra danh tinh truoc khi dieu khien neu IP/cong da doi chu. */
+        int code = device_call(d, msg, sizeof(msg), "INFO %s", d->token);
+        if (code == RC_OK) {
+            KV kv[MAX_KV];
+            int n = parse_kv(msg, kv, MAX_KV);
+            if (strcmp(kv_get(kv, n, "id"), d->id) != 0 ||
+                strcmp(kv_get(kv, n, "type"), d->type) != 0) {
+                printf("  %s: that bai, phan hoi khong khop ID/loai thiet bi.\n", d->id);
+                failed++;
+                continue;
+            }
+            code = device_call(d, msg, sizeof(msg), "POWER %s %s", d->token, power);
+        }
+        if (code == RC_OK) {
+            printf("  %s: thanh cong %s.\n", d->id, power);
+            success++;
+        } else {
+            printf("  %s: that bai (%d): %s\n", d->id, code, msg);
+            failed++;
+        }
+    }
+    printf("Ket qua vuon %s: %d thanh cong, %d that bai, %d bo qua / %d thiet bi.\n",
+           g->name, success, failed, skipped, count);
+    printf("Cac lenh duoc xu ly lan luot; thiet bi thanh cong giu trang thai moi.\n");
+}
+
 static void edit_garden(void){
     Garden *g = choose_garden(0);
     if (g == NULL) return;
@@ -487,6 +548,7 @@ static void menu_gardens(void){
                " 6. Xoa vuon\n"
                " 7. Sua ten / vi tri vuon\n"
                " 8. Thong ke tai nguyen vuon\n"
+               " 9. Bat / tat toan bo thiet bi trong vuon\n"
                " 0. Quay lai\n");
         int c = read_int("Lua chon: ", -1);
         Garden *g;
@@ -535,6 +597,9 @@ static void menu_gardens(void){
             break;
         case 8:
             if ((g = choose_garden(0)) != NULL) show_garden_resources(g);
+            break;
+        case 9:
+            if ((g = choose_garden(0)) != NULL) power_garden(g);
             break;
         default:
             printf("Lua chon khong hop le\n");

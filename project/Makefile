@@ -21,6 +21,7 @@ test: $(BIN)/test_garden_store
 test-integration: all
 	$(PYTHON) tests/test_clear_schedule.py
 	$(PYTHON) tests/test_garden_resources.py
+	$(PYTHON) tests/test_garden_power.py
 
 $(BIN):
 	mkdir -p $(BIN)
