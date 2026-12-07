@@ -496,6 +496,14 @@ static void send_log(Device *d, int fd, int n){
     int count = 0;
     FILE *f = fopen(path, "r");
     if (f) {
+        // Chi doc phan duoi file (du chua n dong) thay vi ca file log co the rat lon
+        long window = (long)(n + 1) * LOG_LINE;
+        if (fseek(f, -window, SEEK_END) == 0) {
+            char *partial = fgets(line, sizeof(line), f);   // bo dong dau co the bi cat do
+            (void)partial;
+        } else {
+            rewind(f);
+        }
         while (fgets(line, sizeof(line), f)) {
             line[strcspn(line, "\r\n")] = '\0';
             if (line[0] == '\0') continue;

@@ -372,6 +372,29 @@ static void show_garden(Garden *g){
     }
 }
 
+static void edit_garden(Garden *g){
+    char name[32], loc[64];
+    read_line("Ten moi (Enter = giu nguyen): ", name, sizeof(name));
+    if (name[0] && (!valid_word(name) || (strcmp(name, g->name) != 0 && store_find_garden(name)))) {
+        printf("Ten vuon khong hop le hoac da ton tai\n");
+        return;
+    }
+    read_line("Vi tri / mo ta moi (Enter = giu nguyen): ", loc, sizeof(loc));
+    if (strchr(loc, '|')) {
+        printf("Mo ta khong duoc chua ky tu '|'\n");
+        return;
+    }
+    if (name[0]) {
+        // Cap nhat ten vuon cho cac thiet bi thuoc vuon nay
+        for (int i = 0; i < g_ndevices; i++)
+            if (strcmp(g_devices[i].garden, g->name) == 0) snprintf(g_devices[i].garden, sizeof(g_devices[i].garden), "%s", name);
+        snprintf(g->name, sizeof(g->name), "%s", name);
+    }
+    if (loc[0]) snprintf(g->location, sizeof(g->location), "%s", loc);
+    store_save();
+    printf("Da cap nhat vuon %s (%s)\n", g->name, g->location);
+}
+
 static void menu_gardens(void){
     while (1) {
         printf("\n--- QUAN LY VUON CAY ---\n"
@@ -381,6 +404,7 @@ static void menu_gardens(void){
                " 4. Chuyen thiet bi sang vuon khac\n"
                " 5. Xoa thiet bi khoi vuon\n"
                " 6. Xoa vuon\n"
+               " 7. Sua thong tin vuon\n"
                " 0. Quay lai\n");
         int c = read_int("Lua chon: ", -1);
         Garden *g;
@@ -423,6 +447,9 @@ static void menu_gardens(void){
                 store_save();
                 printf("Da xoa vuon %s\n", name);
             }
+            break;
+        case 7:
+            if ((g = choose_garden(0)) != NULL) edit_garden(g);
             break;
         default:
             printf("Lua chon khong hop le\n");

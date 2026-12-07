@@ -53,6 +53,9 @@ int send_all(int fd, const void *data, size_t len){
         ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
         if (n < 0) {
             if (errno == EINTR) continue;
+            // Gui hong giua chung (vd het SO_SNDTIMEO): luong du lieu khong con dung, dong han
+            // de ben kia (va vong lap poll cua server) nhan ra va giai phong ket noi
+            shutdown(fd, SHUT_RDWR);
             return -1;
         }
         p += n;
@@ -101,7 +104,7 @@ int tcp_listen(int port){
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
     addr.sin_addr.s_addr = INADDR_ANY;
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(fd, 16) < 0) {
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(fd, SOMAXCONN) < 0) {
         close(fd);
         return -1;
     }

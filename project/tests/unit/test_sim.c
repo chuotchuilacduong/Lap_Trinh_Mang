@@ -1,0 +1,234 @@
+/*
+ * Unit test cho device/garden_sim.c: doc cau hinh, mo cong, vong lap poll().
+ * Nhung truc tiep file nguon de goi duoc cac ham static; main() doi ten thanh sim_main().
+ */
+#include "test.h"
+
+#define main sim_main
+#include "../../device/garden_sim.c"
+#undef main
+
+#include <pthread.h>
+#include <sys/resource.h>
+
+static void reset_sim(void){
+    n_devices = 0;
+    running = 1;
+    scan_port = DEFAULT_SCAN_PORT;
+    speed = 10;
+    g_sim_min = 0;
+}
+
+static int udp_bound_no_reuse(int port){
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = INADDR_ANY };
+    bind(fd, (struct sockaddr *)&a, sizeof(a));
+    return fd;
+}
+
+static int wait_port(int port){
+    for (int i = 0; i < 200; i++) {
+        int fd = tcp_connect("127.0.0.1", port, 100);
+        if (fd >= 0) return fd;
+        usleep(20000);
+    }
+    return -1;
+}
+
+static void test_load_config(void){
+    reset_sim();
+    CHECK_INT(load_config("khong_co.conf"), -1);
+
+    write_file("a.conf", "# ghi chu\n\n  speed 30\nscan_port 19702\nsensor S1 pw 17701\n"
+                         "dong rac\ntoaster T1 pw 1\npump P1 pw 17702\n");
+    reset_sim();
+    CHECK_INT(load_config("a.conf"), 0);
+    CHECK_INT(n_devices, 2);
+    CHECK_INT(speed, 30);
+    CHECK_INT(scan_port, 19702);
+    CHECK_INT(devices[1].type, DEV_PUMP);
+    CHECK_STR(devices[1].id, "P1");
+
+    write_file("dup.conf", "sensor S1 a 1\npump S1 b 2\n");
+    reset_sim();
+    CHECK_INT(load_config("dup.conf"), -1);
+
+    write_file("empty.conf", "# khong co thiet bi\n");
+    reset_sim();
+    CHECK_INT(load_config("empty.conf"), -1);
+
+    char big[2048] = "";
+    for (int i = 0; i < MAX_DEVICES + 1; i++) {
+        char line[64];
+        snprintf(line, sizeof(line), "light L%d pw %d\n", i, 18000 + i);
+        strcat(big, line);
+    }
+    write_file("big.conf", big);
+    reset_sim();
+    CHECK_INT(load_config("big.conf"), 0);
+    CHECK_INT(n_devices, MAX_DEVICES);
+}
+
+static void test_open_udp(void){
+    int a = open_udp(19703);
+    CHECK(a >= 0);
+    int b = open_udp(19703);              // SO_REUSEADDR: nhieu vuon cung nghe 1 cong quet
+    CHECK(b >= 0);
+    close(a);
+    close(b);
+
+    int busy = udp_bound_no_reuse(19704);
+    CHECK_INT(open_udp(19704), -1);
+    close(busy);
+}
+
+static void test_main_errors(void){
+    char *a1[] = { "sim" };
+    reset_sim();
+    CHECK_INT(sim_main(1, a1), 1);
+
+    char *a2[] = { "sim", "khong_co.conf" };
+    reset_sim();
+    CHECK_INT(sim_main(2, a2), 1);
+
+    // Cong quet UDP da bi chiem (cung kiem tra tham so -s, -p)
+    write_file("e1.conf", "sensor E1 pw 17711\n");
+    int busy = udp_bound_no_reuse(19713);
+    char *a3[] = { "sim", "e1.conf", "-s", "0", "-p", "19713" };
+    reset_sim();
+    CHECK_INT(sim_main(6, a3), 1);
+    CHECK_INT(speed, 1);
+    close(busy);
+
+    // Cong TCP cua thiet bi da bi chiem
+    write_file("e2.conf", "scan_port 19714\nsensor E2 pw 17712\n");
+    int lfd = tcp_listen(17712);
+    char *a4[] = { "sim", "e2.conf" };
+    reset_sim();
+    CHECK_INT(sim_main(2, a4), 1);
+    close(lfd);
+}
+
+typedef struct {
+    int argc;
+    char **argv;
+    int ret;
+} MainArgs;
+
+static void *main_thread(void *p){
+    MainArgs *a = p;
+    a->ret = sim_main(a->argc, a->argv);
+    return NULL;
+}
+
+static void check_scan(void){
+    int u = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in dst = { .sin_family = AF_INET, .sin_port = htons(19701) };
+    inet_pton(AF_INET, "127.0.0.1", &dst.sin_addr);
+    sendto(u, "HELLO\r\n", 7, 0, (struct sockaddr *)&dst, sizeof(dst));   // bi bo qua
+    sendto(u, "SCAN TEST\r\n", 11, 0, (struct sockaddr *)&dst, sizeof(dst));
+
+    char buf[256], all[512] = "";
+    for (int i = 0; i < 2; i++) {
+        struct pollfd pfd = { .fd = u, .events = POLLIN };
+        if (poll(&pfd, 1, 2000) <= 0) break;
+        ssize_t n = recv(u, buf, sizeof(buf) - 1, 0);
+        buf[n > 0 ? n : 0] = '\0';
+        strcat(all, buf);
+    }
+    CHECK_HAS(all, "DEVICE S1 SENSOR 17701 ON");
+    CHECK_HAS(all, "DEVICE L1 LIGHT 17702 ON");
+    close(u);
+}
+
+static void check_tcp_session(void){
+    StreamBuf sb;
+    char line[MAX_LINE];
+    int c = tcp_connect("127.0.0.1", 17701, 1000);
+    CHECK(c >= 0);
+    sb_init(&sb);
+
+    // 2 lenh trong 1 lan gui
+    send_all(c, "CONNECT A pw\r\nINFO sai\r\n", 24);
+    CHECK_INT(recv_line(c, &sb, line, sizeof(line), 2000), 1);
+    CHECK(strncmp(line, "200 ", 4) == 0);
+    CHECK_INT(recv_line(c, &sb, line, sizeof(line), 2000), 1);
+    CHECK(strncmp(line, "401 ", 4) == 0);
+
+    // Dong vuot qua MAX_LINE
+    char big[2001];
+    memset(big, 'x', 2000);
+    big[2000] = '\n';
+    send_all(c, big, sizeof(big));
+    CHECK_INT(recv_line(c, &sb, line, sizeof(line), 2000), 1);
+    CHECK_HAS(line, "400 Thong diep qua dai");
+
+    send_linef(c, "QUIT");
+    CHECK_INT(recv_line(c, &sb, line, sizeof(line), 2000), 1);
+    CHECK_STR(line, "200 Tam biet");
+    CHECK_INT(recv_line(c, &sb, line, sizeof(line), 2000), 0);   // server da dong
+    close(c);
+
+    // Client ngat dot ngot
+    c = tcp_connect("127.0.0.1", 17701, 1000);
+    close(c);
+}
+
+static void check_connection_limit(void){
+    static int fds[MAX_CONNS + 1];
+    StreamBuf sb;
+    char line[MAX_LINE];
+    for (int i = 0; i <= MAX_CONNS; i++) fds[i] = tcp_connect("127.0.0.1", 17702, 2000);
+    sb_init(&sb);
+    CHECK(fds[MAX_CONNS] >= 0);
+    CHECK_INT(recv_line(fds[MAX_CONNS], &sb, line, sizeof(line), 10000), 1);
+    CHECK(strncmp(line, "500 ", 4) == 0);
+    for (int i = 0; i <= MAX_CONNS; i++) close(fds[i]);
+}
+
+static void test_main_loop(void){
+    write_file("run.conf", "scan_port 19701\nsensor S1 pw 17701\nlight L1 pw 17702\n");
+    char *argv[] = { "sim", "run.conf", "-s", "600" };
+    MainArgs args = { 4, argv, -1 };
+    reset_sim();
+    pthread_t th;
+    pthread_create(&th, NULL, main_thread, &args);
+
+    int probe = wait_port(17702);
+    CHECK(probe >= 0);
+    close(probe);
+
+    check_scan();
+    check_tcp_session();
+    usleep(300000);                       // ~180 phut mo phong troi qua
+    CHECK(g_sim_min > 60);
+    check_connection_limit();
+
+    kill(getpid(), SIGTERM);              // dung nhu khi nguoi dung nhan Ctrl+C
+    pthread_join(th, NULL);
+    CHECK_INT(args.ret, 0);
+
+    char buf[65536];
+    read_file("logs/S1.log", buf, sizeof(buf));
+    CHECK_HAS(buf, "Ghi nhan: do am");
+    CHECK_HAS(buf, "ket noi thanh cong");
+    CHECK_HAS(buf, "Tat chuong trinh mo phong");
+    read_file("state/L1.state", buf, sizeof(buf));
+    CHECK_HAS(buf, "type=LIGHT");
+}
+
+int main(void){
+    fprintf(stderr, "== test_sim ==\n");
+    struct rlimit rl;
+    getrlimit(RLIMIT_NOFILE, &rl);
+    rl.rlim_cur = rl.rlim_max;
+    setrlimit(RLIMIT_NOFILE, &rl);
+    mkdir("logs", 0755);
+    freopen("/dev/null", "w", stdout);     // bo log cua mo phong
+
+    RUN_TEST(test_load_config);
+    RUN_TEST(test_open_udp);
+    RUN_TEST(test_main_errors);
+    RUN_TEST(test_main_loop);
+    return TEST_SUMMARY("test_sim");
+}

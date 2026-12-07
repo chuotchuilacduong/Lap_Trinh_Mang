@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include "protocol.h"
 
-#define MAX_SESSIONS 16
+#define MAX_SESSIONS 256
 #define MAX_SLOTS 8
 
 typedef enum { DEV_SENSOR, DEV_PUMP, DEV_FERTILIZER, DEV_LIGHT, DEV_TYPE_COUNT } DevType;

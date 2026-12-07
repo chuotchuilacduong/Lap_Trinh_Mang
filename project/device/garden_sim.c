@@ -16,6 +16,7 @@
 #include <poll.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -24,7 +25,7 @@
 #include "device.h"
 
 #define MAX_DEVICES 16
-#define MAX_CONNS 64
+#define MAX_CONNS 1000
 
 typedef struct {
     int fd;
@@ -123,6 +124,10 @@ static void accept_conn(Device *d){
     socklen_t alen = sizeof(addr);
     int fd = accept(d->listen_fd, (struct sockaddr *)&addr, &alen);
     if (fd < 0) return;
+    // Server chi co 1 luong: gioi han thoi gian gui de client khong doc phan hoi khong lam treo ca vong lap
+    // (toi da ~2 lan timeout: 1 lan send gui duoc 1 phan + 1 lan that bai, sau do ket noi bi dong)
+    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     for (int i = 0; i < MAX_CONNS; i++) {
         if (conns[i].fd < 0) {
             conns[i].fd = fd;
