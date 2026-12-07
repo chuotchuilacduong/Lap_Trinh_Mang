@@ -3,3 +3,5 @@ state/
 logs/
 data*/
 build/
+__pycache__/
+*.py[cod]

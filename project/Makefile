@@ -1,6 +1,7 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -O2 -Icommon
 LDLIBS = -lm
+PYTHON ?= python3
 BIN = bin
 HEADERS = $(wildcard common/*.h device/*.h controller/*.h)
 
@@ -12,21 +13,28 @@ $(BIN)/garden_sim: device/garden_sim.c device/device.c common/net.c $(HEADERS) |
 $(BIN)/controller: controller/controller.c controller/garden_store.c common/net.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -Icontroller -o $@ $(filter %.c,$^)
 
+# Kiem thu tich hop bang Python: chay binary that qua stdin/stdout
+test-integration: all
+	$(PYTHON) tests/test_clear_schedule.py
+	$(PYTHON) tests/test_garden_resources.py
+	$(PYTHON) tests/test_garden_power.py
+
 $(BIN):
 	mkdir -p $(BIN)
 
 # ===================== Unit test + do do phu (gcov) =====================
 COV = build/cov
 COVFLAGS = -Wall -Wextra -O0 -g --coverage -Icommon -Idevice -Icontroller -Itests/unit
-UNIT_TESTS = test_net test_store test_device test_sim test_controller
+UNIT_TESTS = test_net test_store test_garden_store test_device test_sim test_controller
 
-vpath %.c common device controller tests/unit
+vpath %.c common device controller tests/unit tests
 
 $(COV)/%.o: %.c $(HEADERS) tests/unit/test.h | $(COV)
 	$(CC) $(COVFLAGS) -c $< -o $@
 
 $(COV)/test_net: $(COV)/test_net.o $(COV)/net.o
 $(COV)/test_store: $(COV)/test_store.o $(COV)/garden_store.o
+$(COV)/test_garden_store: $(COV)/test_garden_store.o $(COV)/garden_store.o
 $(COV)/test_device: $(COV)/test_device.o $(COV)/device.o $(COV)/net.o
 $(COV)/test_sim: $(COV)/test_sim.o $(COV)/device.o $(COV)/net.o
 $(COV)/test_controller: $(COV)/test_controller.o $(COV)/garden_store.o $(COV)/net.o
@@ -61,4 +69,4 @@ clean:
 reset-data:
 	rm -rf state logs data
 
-.PHONY: all test load-test clean reset-data
+.PHONY: all test test-integration load-test clean reset-data

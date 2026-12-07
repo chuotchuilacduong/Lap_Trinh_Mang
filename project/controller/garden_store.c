@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 Garden g_gardens[MAX_GARDENS];
 int g_ngardens = 0;
@@ -72,6 +73,29 @@ Garden *store_add_garden(const char *name, const char *location){
     snprintf(g->name, sizeof(g->name), "%s", name);
     snprintf(g->location, sizeof(g->location), "%s", location);
     return g;
+}
+
+int store_update_garden(const char *old_name, const char *name, const char *location){
+    Garden *g = store_find_garden(old_name);
+    if (g == NULL || name[0] == '\0' || strlen(name) >= sizeof(g->name) ||
+        strlen(location) >= sizeof(g->location) || strpbrk(name, "|\r\n") ||
+        strpbrk(location, "|\r\n")) return -1;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++)
+        if (isspace(*p)) return -1;
+    Garden *other = store_find_garden(name);
+    if (other != NULL && other != g) return -1;
+
+    /* Sao chep truoc de ho tro ca khi tham so tro vao du lieu dang sua. */
+    char previous[sizeof(g->name)], updated[sizeof(g->name)], loc[sizeof(g->location)];
+    snprintf(previous, sizeof(previous), "%s", g->name);
+    snprintf(updated, sizeof(updated), "%s", name);
+    snprintf(loc, sizeof(loc), "%s", location);
+    for (int i = 0; i < g_ndevices; i++)
+        if (strcmp(g_devices[i].garden, previous) == 0)
+            snprintf(g_devices[i].garden, sizeof(g_devices[i].garden), "%s", updated);
+    snprintf(g->name, sizeof(g->name), "%s", updated);
+    snprintf(g->location, sizeof(g->location), "%s", loc);
+    return 0;
 }
 
 void store_remove_garden(const char *name){

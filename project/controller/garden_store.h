@@ -30,6 +30,8 @@ int store_save(void);
 Garden *store_find_garden(const char *name);
 CDevice *store_find_device(const char *id);
 Garden *store_add_garden(const char *name, const char *location);
+/* Sua thong tin va cap nhat vuon cua moi thiet bi; -1 neu du lieu khong hop le. */
+int store_update_garden(const char *old_name, const char *name, const char *location);
 void store_remove_garden(const char *name);
 CDevice *store_add_device(const char *garden, const char *id, const char *type, const char *ip, int port);
 void store_remove_device(CDevice *d);

@@ -15,6 +15,10 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <sys/prctl.h>
+
+/* Ham cua libgcov: ghi so lieu do phu truoc khi _exit */
+extern void __gcov_dump(void);
 
 #define SIM_SCAN   19801
 #define FAKE_UDP   19802
@@ -33,11 +37,17 @@ static char out[1 << 16];
 /* ===================== Ha tang test ===================== */
 
 static void start_sim(const char *bin){
+    int busy = tcp_connect("127.0.0.1", P_LIGHT, 100);
+    if (busy >= 0) {
+        fprintf(stderr, "Cong test %d dang bi chiem (con garden_sim cu dang chay?)\n", P_LIGHT);
+        exit(1);
+    }
     write_file("test.conf", "speed 1\nscan_port 19801\n"
                             "sensor SEN-T1 pw1 17801\npump PUMP-T1 pw1 17802\n"
                             "fertilizer FERT-T1 pw1 17803\nlight LIGHT-T1 pw1 17804\n");
     sim_pid = fork();
     if (sim_pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);  // test chet giua chung thi sim cung dung
         int fd = open("/dev/null", O_WRONLY);
         dup2(fd, STDOUT_FILENO);
         dup2(fd, STDERR_FILENO);
@@ -391,7 +401,7 @@ static void test_set_params(void){
     setup_devices(1);
     run_input("2\n2\n", menu_set_params);
     CHECK_HAS(out, "Da khoi tao thong so mac dinh");
-    run_input("2\n3\n", menu_set_params);
+    run_input("2\n7\n", menu_set_params);
     CHECK(strstr(out, "Thanh cong") == NULL);
 
     run_input("2\n1\n25\n\n\n06:00 07:00\n", menu_set_params);
@@ -522,14 +532,14 @@ static void test_garden_menu(void){
               "5\n0\n"
               "6\n2\nn\n"                  // khong xoa G2
               "7\n2\nG3\nDa Lat\n"         // doi ten G2 -> G3
-              "7\n1\nG3\n"                 // trung ten
-              "7\n1\nco dau\n"
+              "7\n1\nG3\n\n"               // trung ten
+              "7\n1\nco dau\n\n"
               "7\n1\n\nx|y\n"
               "7\n1\n\n\n"                 // khong doi gi
               "7\n9\n"
               "6\n2\ny\n"                  // xoa G3 cung SEN-T1
               "6\n0\n"
-              "9\nabc\n0\n", menu_gardens);
+              "42\nabc\n0\n", menu_gardens);
     CHECK_HAS(out, "Da tao vuon G2");
     CHECK_HAS(out, "Ten vuon khong hop le");
     CHECK_HAS(out, "Mo ta khong duoc chua ky tu");
@@ -537,8 +547,8 @@ static void test_garden_menu(void){
     CHECK_HAS(out, "Vuon chua co thiet bi.");
     CHECK_HAS(out, "Da chuyen SEN-T1 sang vuon G2");
     CHECK_HAS(out, "Da xoa thiet bi LIGHT-T1 khoi vuon G1");
-    CHECK_HAS(out, "Da cap nhat vuon G3 (Da Lat)");
-    CHECK_HAS(out, "Ten vuon khong hop le hoac da ton tai");
+    CHECK_HAS(out, "Da cap nhat vuon G3 (Da Lat), giu nguyen 1 thiet bi");
+    CHECK_HAS(out, "Khong the sua: ten trung");
     CHECK_HAS(out, "Da cap nhat vuon G1 (Ha Noi)");
     CHECK_HAS(out, "Da xoa vuon G3");
     CHECK_HAS(out, "Lua chon khong hop le");
@@ -550,6 +560,106 @@ static void test_garden_menu(void){
     g_ngardens = g_ndevices = 0;
     run_input("1\n0\n", menu_gardens);
     CHECK_HAS(out, "Chua co vuon nao.");
+}
+
+static void test_edit_garden_save_fails(void){
+    if (geteuid() == 0) return;                               // root van ghi duoc file chi doc
+    setup_devices(0);
+    chmod("cdata/gardens.txt", 0444);
+    run_input("7\n1\nG1\nVi tri moi\n0\n", menu_gardens);
+    chmod("cdata/gardens.txt", 0644);
+    CHECK_HAS(out, "khong luu duoc ra file");
+}
+
+static void test_garden_resources(void){
+    setup_devices(1);
+    char pump_token[40];
+    strcpy(pump_token, g_devices[1].token);
+    add_dev("GIA-MAO", TYPE_PUMP, P_PUMP, pump_token);       // INFO tra ve ID khac
+    add_dev("FAKE-3", TYPE_PUMP, P_FAKE, "tok");              // INFO thieu total_water
+    add_dev("DEAD-4", TYPE_FERTILIZER, P_CLOSED, "tok");      // khong ket noi duoc
+    add_dev("NEW-2", TYPE_LIGHT, P_LIGHT, "");                // chua xac thuc
+    store_add_garden("G2", "Hue");
+    store_add_device("G2", "SEN-X", TYPE_SENSOR, "127.0.0.1", P_SEN);
+    store_add_device("G2", "PUMP-X", TYPE_PUMP, "127.0.0.1", P_PUMP);
+    store_add_garden("G3", "trong");
+
+    fake_start("200 id=FAKE-3 type=PUMP power=ON\r\n");
+    run_input("8\n1\n8\n2\n8\n3\n8\n9\n0\n", menu_gardens);
+    fake_stop();
+    CHECK_HAS(out, "THONG KE TAI NGUYEN VUON G1 (Ha Noi)");
+    CHECK_HAS(out, "GIA-MAO: phan hoi khong khop ID/loai thiet bi");
+    CHECK_HAS(out, "FAKE-3: thieu hoac sai chi so total_water");
+    CHECK_HAS(out, "DEAD-4: khong lay duoc du lieu (-1)");
+    CHECK_HAS(out, "NEW-2: chua xac thuc");
+    CHECK_HAS(out, "Doc duoc thong tin: 5/8 thiet bi.");
+    CHECK_HAS(out, "lit (1/3 thiet bi) - CHUA DAY DU");
+    CHECK_HAS(out, "g (1/2 thiet bi) - CHUA DAY DU");
+    CHECK_HAS(out, "Wh (1/2 thiet bi) - CHUA DAY DU");
+    // Vuon G2: chi co thiet bi chua xac thuc, khong co may bon phan / den
+    CHECK_HAS(out, "chua co du lieu (0/1 thiet bi)");
+    CHECK_HAS(out, "khong co thiet bi.");
+    CHECK_HAS(out, "Vuon chua co thiet bi.");
+
+    // Moi thiet bi deu doc duoc -> khong canh bao thieu
+    setup_devices(1);
+    run_input("8\n1\n0\n", menu_gardens);
+    CHECK_HAS(out, "Doc duoc thong tin: 4/4 thiet bi.");
+    CHECK(strstr(out, "CHUA DAY DU") == NULL);
+}
+
+static void test_garden_power(void){
+    setup_devices(1);
+    char pump_token[40], msg[MAX_LINE];
+    strcpy(pump_token, g_devices[1].token);
+    add_dev("NEW-3", TYPE_SENSOR, P_SEN, "");                 // bo qua: chua xac thuc
+    add_dev("DEAD-5", TYPE_PUMP, P_CLOSED, "tok");            // that bai: khong ket noi duoc
+    add_dev("GIA-MAO2", TYPE_PUMP, P_PUMP, pump_token);       // that bai: sai ID
+    store_add_garden("G2", "trong");
+
+    run_input("9\n1\n0\n"                  // huy
+              "9\n1\n5\n"                  // lua chon sai
+              "9\n1\n2\nn\n"               // khong xac nhan
+              "9\n2\n"                     // vuon trong
+              "9\n1\n2\ny\n"               // tat ca vuon
+              "0\n", menu_gardens);
+    CHECK_HAS(out, "Lua chon khong hop le.");
+    CHECK_HAS(out, "Da huy bat/tat vuon, khong gui lenh.");
+    CHECK_HAS(out, "Vuon chua co thiet bi.");
+    CHECK_HAS(out, "NEW-3: bo qua, chua xac thuc.");
+    CHECK_HAS(out, "DEAD-5: that bai (-1)");
+    CHECK_HAS(out, "GIA-MAO2: that bai, phan hoi khong khop ID/loai thiet bi.");
+    CHECK_HAS(out, "Ket qua vuon G1: 4 thanh cong, 2 that bai, 1 bo qua / 7 thiet bi.");
+    CHECK_INT(device_call(&g_devices[1], msg, sizeof(msg), "INFO %s", pump_token), RC_OK);
+    CHECK_HAS(msg, "power=OFF");
+
+    run_input("9\n1\n1\ny\n0\n", menu_gardens);
+    CHECK_HAS(out, "Khi bat, cac co che tu dong va lich da luu se hoat dong tro lai.");
+    CHECK_HAS(out, "PUMP-T1: thanh cong ON.");
+    CHECK_INT(device_call(&g_devices[1], msg, sizeof(msg), "INFO %s", pump_token), RC_OK);
+    CHECK_HAS(msg, "power=ON");
+}
+
+static void test_clear_schedule(void){
+    char msg[MAX_LINE];
+    setup_devices(1);
+    run_input("1\n3\n", menu_set_params);
+    CHECK_HAS(out, "Chi bom tuoi va den quang hop co lich de xoa.");
+    run_input("2\n3\nn\n", menu_set_params);
+    CHECK_HAS(out, "Da huy xoa lich.");
+    run_input("2\n3\ny\n", menu_set_params);
+    CHECK_HAS(out, "Bom van tuoi tu dong khi do am duoi Hmin");
+    device_call(&g_devices[1], msg, sizeof(msg), "INFO %s", g_devices[1].token);
+    CHECK_HAS(msg, "times=none");
+    run_input("4\n3\nY\n", menu_set_params);
+    CHECK_HAS(out, "Thanh cong");
+    CHECK(strstr(out, "Bom van tuoi") == NULL);
+    device_call(&g_devices[3], msg, sizeof(msg), "INFO %s", g_devices[3].token);
+    CHECK_HAS(msg, "times=none");
+
+    // Tra lich mac dinh cho cac test sau
+    run_input("2\n2\n", menu_set_params);
+    run_input("4\n2\n", menu_set_params);
 }
 
 static void w_main_bad_args(void){
@@ -576,6 +686,19 @@ static void test_main(void){
     CHECK_STR(g_data_dir, "cdata2");
 }
 
+static pid_t main_pid;
+static int tests_done = 0;
+
+/* controller goi exit(0) khi het du lieu nhap: neu xay ra giua chung thi test da sai kich ban,
+   phai bao THAT BAI thay vi de chuong trinh ket thuc "thanh cong" */
+static void check_unexpected_exit(void){
+    if (getpid() != main_pid || tests_done) return;
+    fprintf(stderr, "  [FAIL] %s: chuong trinh thoat giua chung (kich ban nhap lieu thieu dong?)\n", t_current);
+    stop_sim();
+    __gcov_dump();
+    _exit(1);
+}
+
 int main(int argc, char *argv[]){
     if (argc < 2) {
         fprintf(stderr, "Cach dung: %s <duong_dan_garden_sim>\n", argv[0]);
@@ -584,6 +707,8 @@ int main(int argc, char *argv[]){
     fprintf(stderr, "== test_controller ==\n");
     signal(SIGPIPE, SIG_IGN);
     start_sim(argv[1]);
+    main_pid = getpid();
+    atexit(check_unexpected_exit);
     freopen("/dev/null", "w", stdout);
 
     mkdir("cdata", 0755);
@@ -609,8 +734,13 @@ int main(int argc, char *argv[]){
     RUN_TEST(test_log);
     RUN_TEST(test_show_garden);
     RUN_TEST(test_garden_menu);
+    RUN_TEST(test_edit_garden_save_fails);
+    RUN_TEST(test_garden_resources);
+    RUN_TEST(test_garden_power);
+    RUN_TEST(test_clear_schedule);
     RUN_TEST(test_main);
 
+    tests_done = 1;
     stop_sim();
     return TEST_SUMMARY("test_controller");
 }

@@ -118,7 +118,7 @@ Mã lỗi: `400` sai cú pháp/tham số, `401` token không hợp lệ, `403` s
 make test
 ```
 
-Lệnh trên biên dịch mã nguồn với `--coverage`, chạy 5 bộ test, mỗi bộ trong một thư mục tạm riêng,
+Lệnh trên biên dịch mã nguồn với `--coverage`, chạy 6 bộ test, mỗi bộ trong một thư mục tạm riêng,
 rồi tổng hợp độ phủ dòng lệnh bằng `gcov`. Lệnh **thất bại nếu độ phủ < 90%**.
 Bộ test không cần thư viện ngoài: framework nhỏ nằm trong `tests/unit/test.h`.
 
@@ -126,21 +126,25 @@ Bộ test không cần thư viện ngoài: framework nhỏ nằm trong `tests/un
 |---|---|---|
 | `test_net` | `common/net.c` | nửa thông điệp, nhiều thông điệp dính nhau, dòng quá dài, tràn bộ đệm, timeout, mất kết nối, lỗi kết nối |
 | `test_store` | `garden_store.c` | thêm/xoá/tìm vườn và thiết bị, danh sách đầy, lưu và đọc lại file, dòng hỏng |
+| `test_garden_store` | `garden_store.c` | sửa vườn: đổi tên giữ thiết bị/token, từ chối dữ liệu sai (file `tests/test_garden_store.c`) |
 | `test_device` | `device.c` | mọi lệnh của giao thức và mọi mã lỗi, phiên/token, đổi mật khẩu, kiểm tra tham số, lưu trạng thái, log, cơ chế tự động theo thời gian (tưới theo lịch/Hmin, bón phân, đèn qua nửa đêm, thời gian chờ) |
 | `test_sim` | `garden_sim.c` | đọc cấu hình, cổng bị chiếm, vòng lặp `poll()` thật (quét UDP, pipeline, dòng quá dài, QUIT, giới hạn 1000 kết nối, dừng bằng tín hiệu) |
-| `test_controller` | `controller.c` | mọi menu với dữ liệu nhập giả lập; chạy `garden_sim` thật làm thiết bị, cùng server giả để tạo phản hồi sai định dạng hoặc mất kết nối |
+| `test_controller` | `controller.c` | mọi menu (kể cả sửa vườn, thống kê tài nguyên, bật/tắt cả vườn, xoá lịch) với dữ liệu nhập giả lập; chạy `garden_sim` thật làm thiết bị, cùng server giả để tạo phản hồi sai định dạng hoặc mất kết nối. Nếu kịch bản nhập liệu thiếu dòng khiến controller thoát giữa chừng, test báo **thất bại** |
 
-Kết quả hiện tại (59 test, tất cả đều đạt):
+Kết quả hiện tại (tất cả đều đạt):
 
 ```
 File                            Dong   Da chay    Do phu
 common/net.c                      92        90     97.8%
 device/device.c                  493       481     97.6%
 device/garden_sim.c              165       163     98.8%
-controller/garden_store.c         71        71    100.0%
-controller/controller.c          457       450     98.5%
-TONG                            1278      1255     98.2%
+controller/garden_store.c         89        89    100.0%
+controller/controller.c          572       565     98.8%
+TONG                            1411      1388     98.4%
 ```
+
+Ngoài ra `make test-integration` chạy các kiểm thử tích hợp bằng Python (`tests/test_*.py`):
+chạy binary `garden_sim` và `controller` thật qua stdin/stdout.
 
 Xem các dòng chưa chạy: `python3 tests/coverage_report.py build/cov --show-missing`
 (phần còn lại chủ yếu là nhánh `default` không thể xảy ra, lỗi `socket()` và nhánh terminal thật khi nhập mật khẩu).
@@ -184,6 +188,124 @@ Giới hạn thiết kế và các biện pháp đã áp dụng để chịu t�
 - Server chỉ có một luồng, nên mỗi socket có `SO_SNDTIMEO` = 1 s. Client không đọc phản hồi chỉ làm server dừng tối đa ~2 s, sau đó bị ngắt (`shutdown`) và mọi client khác được phục vụ tiếp.
 - Lệnh `LOG` chỉ đọc phần đuôi file log, nên không chậm đi khi log lớn dần.
 
+## Cập nhật giai đoạn: chỉnh sửa thông tin vườn
+
+Trong **1. Quản lý vườn cây → 7. Sửa tên / vị trí vườn**, chọn vườn rồi nhập
+tên và vị trí mới. Bỏ trống một trường để giữ giá trị hiện tại.
+
+- Tên vườn phải duy nhất, không chứa khoảng trắng, tối đa 31 byte.
+- Vị trí/mô tả tối đa 63 byte; cả hai trường không được chứa `|` hoặc xuống dòng
+  vì dữ liệu được lưu theo từng dòng, phân tách bằng `|`. Với tiếng Việt UTF-8,
+  một ký tự có thể chiếm nhiều byte.
+- Khi đổi tên, mọi thiết bị thuộc vườn được cập nhật tên vườn tương ứng;
+  ID thiết bị, địa chỉ, cổng và token xác thực được giữ nguyên.
+- Dữ liệu được lưu vào `data/gardens.txt` (hoặc thư mục chỉ định bằng `-d`).
+  Nếu không ghi được file, ứng dụng báo rõ thay đổi mới chỉ nằm trong bộ nhớ.
+
+Demo: tạo vườn `Rau`, thêm thiết bị và kết nối, sau đó sửa thành `RauMoi`
+với vị trí `Ban cong`. Xem danh sách/chi tiết vườn và khởi động lại controller
+để xác nhận thông tin mới vẫn còn. Thử đổi sang tên một vườn khác đã có để
+kiểm tra thao tác bị từ chối và thông tin cũ được giữ nguyên.
+
+### Xóa lịch tưới / chiếu sáng
+
+Chọn **6. Thiết lập thông số → chọn thiết bị → 3. Xóa lịch tưới / chiếu sáng**,
+sau đó xác nhận `y`. Chức năng chỉ áp dụng cho bơm tưới và đèn, gửi lệnh
+`SET <token> times=none` và giữ nguyên các thông số còn lại. Bơm vẫn tưới
+khi độ ẩm dưới Hmin; điều khiển trực tiếp vẫn hoạt động. Chọn `n` để hủy.
+
+Kiểm thử tích hợp riêng: `python3 tests/test_clear_schedule.py` sau `make all`.
+Kiểm thử chạy simulator và controller thật với cấu hình, cổng và dữ liệu tạm.
+
+### Kiểm thử quản lý vườn
+
+Chạy trên Linux/Ubuntu hoặc WSL có GCC và Make (mã nguồn dùng socket POSIX):
+
+```bash
+cd project
+make all
+make test
+```
+
+`make test` chạy `tests/test_garden_store.c` cùng các unit test khác (xem mục **Kiểm thử** ở trên).
+Kiểm thử dùng file tạm riêng trong `/tmp`, không sửa dữ liệu vườn đang dùng.
+Bao phủ đổi tên nhiều thiết bị, giữ token/địa chỉ/cổng, đổi riêng vị trí,
+vườn rỗng, tên trùng, ký tự phân tách, dữ liệu quá dài và lưu/đọc lại file.
+
+## Thống kê tài nguyên theo vườn
+
+Chọn **1. Quản lý vườn cây → 8. Thống kê tài nguyên vườn**, sau đó chọn vườn.
+Ứng dụng đọc `INFO` từ các thiết bị đã xác thực trong vườn và hiển thị:
+
+- Tổng nước từ các bơm tưới (`total_water`, lít).
+- Tổng phân NPK đã bón (`total_fert`, gam).
+- Tổng điện năng của đèn quang hợp (`energy_wh`, Wh).
+- Số thiết bị đọc được thông tin và số thiết bị đóng góp vào từng tổng.
+
+Thiết bị đang tắt vẫn có thể cung cấp bộ đếm qua `INFO`. Thiết bị mất kết nối,
+chưa xác thực, token hết hiệu lực hoặc trả sai ID/loại được báo và bỏ qua.
+Các số liệu thiếu, âm, không hữu hạn hoặc sai định dạng không được cộng.
+Nếu chỉ đọc được một phần, tổng được đánh dấu **CHƯA ĐẦY ĐỦ**; nếu không có
+số liệu hợp lệ, hiển thị **chưa có dữ liệu**, không hiển thị một tổng bằng 0.
+Token hết hiệu lực được xóa để người dùng kết nối lại theo cơ chế sẵn có.
+
+Đây là tổng các bộ đếm từ lúc từng thiết bị khởi động, không phải báo cáo theo ngày.
+Tổng nước chỉ gồm bơm tưới; nước dùng hòa phân chưa được tính vì `INFO` của
+bộ bón phân hiện chỉ cung cấp tổng gam phân. Các thiết bị được đọc lần lượt,
+nên số liệu không phải ảnh chụp đồng thời của cả vườn.
+
+Demo: kết nối một bơm và bộ bón phân, dùng menu 7 để tưới 2 lít, bón 4 lít
+dung dịch với nồng độ 2 g/lít, rồi mở thống kê. Phần hoạt động trực tiếp này
+đóng góp 2 lít nước và 8 gam phân; các hoạt động tự động có thể làm tổng tăng thêm.
+Thử dừng một simulator để xem báo cáo thiếu dữ liệu.
+
+Chạy toàn bộ kiểm thử hiện có từ thư mục `project` trên Linux/WSL:
+
+```bash
+make all test test-integration
+```
+
+`test-integration` cần Python 3 (chỉ thư viện chuẩn). Bao gồm kiểm thử xóa lịch,
+thống kê từ simulator/controller thật, cộng nhiều bơm, lọc theo vườn, vườn rỗng,
+thiết bị mất kết nối/chưa xác thực, token hết hiệu lực và phản hồi không hợp lệ.
+Các kiểm thử dùng dữ liệu tạm riêng, không sửa dữ liệu chạy thật.
+
+## Bật/tắt toàn bộ thiết bị trong vườn
+
+Chọn **1. Quản lý vườn cây → 9. Bật / tắt toàn bộ thiết bị trong vườn**,
+chọn vườn, chọn bật hoặc tắt rồi nhập `y` để xác nhận. Nhập `n` để hủy;
+chưa xác nhận thì ứng dụng chưa gửi lệnh đến thiết bị.
+
+- Chỉ tác động đến thiết bị thuộc vườn được chọn, bao gồm cả cảm biến.
+- Kiểm tra ID/loại qua `INFO` trước khi gửi `POWER` để tránh điều khiển nhầm
+  khi địa chỉ cũ trỏ sang một thiết bị khác.
+- Bỏ qua thiết bị chưa xác thực; thiết bị mất kết nối hoặc token hết hiệu lực
+  được báo lỗi nhưng không ngăn việc xử lý các thiết bị tiếp theo.
+- Hiển thị kết quả từng thiết bị và tổng số thành công, thất bại, bỏ qua.
+- Giữ nguyên các thông số và lịch đã lưu. Khi bật trở lại, cơ chế tự động và
+  lịch hoạt động tiếp tục theo logic hiện có của thiết bị.
+
+Các lệnh được gửi lần lượt, không phải một thao tác đồng thời. Nếu một thiết bị
+thất bại, các thiết bị đã thành công giữ trạng thái mới; ứng dụng không hoàn tác.
+Không dùng kết quả thành công của một phần thiết bị để kết luận cả vườn đã tắt.
+
+Kiểm thử: `make test-integration` đã bao gồm `tests/test_garden_power.py`,
+kiểm tra bật/tắt với simulator thật, giữ thông số, không ảnh hưởng vườn khác,
+hủy thao tác, token hết hạn, thiết bị không phản hồi và phản hồi sai danh tính.
+
+## Đánh giá hiện trạng và phần tiếp theo
+
+Mã hiện tại đã có quét UDP, server TCP dùng `poll()`, xử lý luồng,
+xác thực/token, đổi mật khẩu, bật/tắt, thiết lập và điều khiển trực tiếp
+bốn loại thiết bị, cơ chế tự động, log và lưu danh sách vườn.
+Đây là đánh giá dựa trên mã nguồn, chưa phải xác nhận toàn bộ tiêu chí chấm điểm.
+Các kiểm thử hiện có bao phủ sửa vườn, xóa lịch, thống kê tài nguyên và bật/tắt theo vườn.
+
+Các trường hợp TCP bị chia/gộp thông điệp, hai ứng dụng xác thực rồi đổi mật khẩu,
+điều kiện biên Hmin/Hmax, lịch đèn qua nửa đêm và nạp lại trạng thái sau khi khởi động lại
+đã có trong unit test (`test_net`, `test_device`, `test_sim`). Phần còn nên làm: chạy thử
+trên 2 máy thật trong mạng LAN (broadcast UDP qua WSL2 có thể bị chặn, khi đó dùng `-b <IP>`).
+
 ## Cấu trúc mã nguồn
 
 ```
@@ -196,6 +318,8 @@ project/
 └── tests/
     ├── unit/      test.h (framework), test_*.c (5 bộ unit test)
     ├── load/      load_test.c, run_load_test.sh (kiểm thử chịu tải)
+    ├── test_garden_store.c   unit test sửa vườn (chạy trong `make test`)
+    ├── test_*.py             kiểm thử tích hợp (`make test-integration`)
     ├── run_unit_tests.sh
     └── coverage_report.py
 ```
