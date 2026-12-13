@@ -109,6 +109,21 @@ static void test_save_fails_on_bad_path(void){
     CHECK_INT(store_save(), -1);
 }
 
+static void test_save_replaces_file_atomically(void){
+    write_file("atomic.txt", "G|Old|old\n");
+    CHECK_INT(store_load("atomic.txt"), 0);
+    FILE *reader = fopen("atomic.txt", "r");
+    CHECK(reader != NULL);
+    CHECK_INT(store_update_garden("Old", "New", "new"), 0);
+    CHECK_INT(store_save(), 0);
+    char line[64];
+    CHECK(fgets(line, sizeof(line), reader) != NULL);
+    CHECK_STR(line, "G|Old|old\n");
+    fclose(reader);
+    CHECK_INT(store_load("atomic.txt"), 0);
+    CHECK(store_find_garden("New") != NULL);
+}
+
 int main(void){
     fprintf(stderr, "== test_store ==\n");
     RUN_TEST(test_load_missing_file);
@@ -118,5 +133,6 @@ int main(void){
     RUN_TEST(test_save_and_load_roundtrip);
     RUN_TEST(test_load_ignores_malformed_lines);
     RUN_TEST(test_save_fails_on_bad_path);
+    RUN_TEST(test_save_replaces_file_atomically);
     return TEST_SUMMARY("test_store");
 }

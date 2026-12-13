@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <unistd.h>
+#include <errno.h>
 
 Garden g_gardens[MAX_GARDENS];
 int g_ngardens = 0;
@@ -42,8 +44,18 @@ int store_load(const char *path){
 }
 
 int store_save(void){
-    FILE *f = fopen(store_path, "w");
-    if (f == NULL) return -1;
+    char temporary[sizeof(store_path) + 16];
+    snprintf(temporary, sizeof(temporary), "%s.tmp.XXXXXX", store_path);
+    int fd = mkstemp(temporary);
+    if (fd < 0) return -1;
+    FILE *f = fdopen(fd, "w");
+    if (f == NULL) {
+        int saved = errno;
+        close(fd);
+        unlink(temporary);
+        errno = saved;
+        return -1;
+    }
     for (int i = 0; i < g_ngardens; i++)
         fprintf(f, "G|%s|%s\n", g_gardens[i].name, g_gardens[i].location);
     for (int i = 0; i < g_ndevices; i++) {
@@ -51,8 +63,15 @@ int store_save(void){
         fprintf(f, "D|%s|%s|%s|%s|%d|%s\n", d->garden, d->id, d->type, d->ip, d->port,
                 d->token[0] ? d->token : "-");
     }
-    fclose(f);
-    return 0;
+    int failed = ferror(f);
+    if (fflush(f) != 0) failed = 1;
+    if (!failed && fsync(fd) != 0) failed = 1;
+    if (fclose(f) != 0) failed = 1;
+    if (!failed && rename(temporary, store_path) == 0) return 0;
+    int saved = errno;
+    unlink(temporary);
+    errno = saved;
+    return -1;
 }
 
 Garden *store_find_garden(const char *name){
