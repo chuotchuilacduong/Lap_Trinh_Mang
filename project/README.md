@@ -5,6 +5,16 @@ Hai chương trình C dùng socket POSIX, chạy trên Linux hoặc WSL:
 - **`garden_sim`**: mô phỏng một vườn, gồm môi trường đất (độ ẩm, N, P, K) và các thiết bị: cảm biến, bơm tưới, bón phân NPK, đèn quang hợp. Mỗi thiết bị có ID, mật khẩu và cổng TCP riêng.
 - **`controller`**: ứng dụng điều khiển dạng menu. Mỗi bản cài có App ID ngẫu nhiên, dùng để quản lý vườn, quét, kết nối và điều khiển thiết bị.
 
+### Bảo vệ dữ liệu khi chạy nhiều controller
+
+Danh sách vườn được ghi vào file tạm cùng thư mục, đồng bộ ra đĩa rồi đổi tên
+nguyên tử; lỗi ghi không làm mất file cũ. File mới chỉ cho chủ sở hữu đọc/ghi.
+Controller dùng khóa `<gardens.txt>.lock` và kiểm tra phiên bản đã đọc để từ chối
+ghi đè thay đổi của controller khác. Khi gặp thông báo dữ liệu đã thay đổi,
+ghi lại chỉnh sửa chưa lưu, khởi động lại controller rồi áp dụng lại.
+Nên dùng thư mục `-d` riêng cho mỗi ứng dụng; cơ chế này không tự hợp nhất dữ liệu.
+Khóa bảo vệ các controller cùng dùng cơ chế này trên hệ thống file cục bộ Linux.
+
 ## Chạy
 
 ```bash

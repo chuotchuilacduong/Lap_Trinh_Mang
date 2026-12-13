@@ -52,15 +52,15 @@ $(COV):
 	mkdir -p $(COV)
 
 test: $(addprefix $(COV)/,$(UNIT_TESTS)) $(COV)/garden_sim
-	./tests/run_unit_tests.sh $(COV) $(UNIT_TESTS)
-	python3 tests/coverage_report.py $(COV) --min 90
+	bash tests/run_unit_tests.sh $(COV) $(UNIT_TESTS)
+	$(PYTHON) tests/coverage_report.py $(COV) --min 90
 
 # ===================== Kiem thu chiu tai =====================
 $(BIN)/load_test: tests/load/load_test.c common/net.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) -lpthread -lm
 
 load-test: $(BIN)/garden_sim $(BIN)/load_test
-	./tests/load/run_load_test.sh
+	bash tests/load/run_load_test.sh
 
 clean:
 	rm -rf $(BIN) build

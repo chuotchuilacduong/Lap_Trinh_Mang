@@ -104,6 +104,8 @@ int store_save(void){
         struct stat current;
         int exists = stat(store_path, &current) == 0;
         if (!exists && errno != ENOENT) goto done;
+        /* Doi ten nguyen tu van phai ton trong file duoc dat chi doc. */
+        if (exists && access(store_path, W_OK) != 0) goto done;
         if (exists != loaded_exists || (exists &&
             (current.st_dev != loaded_version.st_dev ||
              current.st_ino != loaded_version.st_ino ||
