@@ -5,8 +5,40 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <pthread.h>
+#include <time.h>
+#include <errno.h>
 
 static int sv[2];
+static void open_pair(void);
+static void close_pair(void);
+
+static void *trickle(void *arg){
+    int fd = *(int *)arg;
+    for (int i = 0; i < 10; i++) {
+        usleep(30000);
+        send(fd, "x", 1, MSG_NOSIGNAL);
+    }
+    return NULL;
+}
+
+static void test_total_receive_deadline(void){
+    StreamBuf sb;
+    char out[64];
+    struct timespec start, end;
+    pthread_t thread;
+    open_pair();
+    sb_init(&sb);
+    pthread_create(&thread, NULL, trickle, &sv[1]);
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    CHECK_INT(recv_line(sv[0], &sb, out, sizeof(out), 100), -1);
+    CHECK_INT(errno, ETIMEDOUT);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    double elapsed = end.tv_sec - start.tv_sec + (end.tv_nsec - start.tv_nsec) / 1e9;
+    CHECK(elapsed < 0.28);
+    pthread_join(thread, NULL);
+    close_pair();
+}
 
 static void open_pair(void){
     socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
@@ -193,6 +225,7 @@ static void test_tcp_connect_failures(void){
 int main(void){
     fprintf(stderr, "== test_net ==\n");
     RUN_TEST(test_partial_and_multiple_lines);
+    RUN_TEST(test_total_receive_deadline);
     RUN_TEST(test_empty_line);
     RUN_TEST(test_line_longer_than_output);
     RUN_TEST(test_buffer_overflow_without_newline);

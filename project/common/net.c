@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <errno.h>
+#include <time.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
@@ -78,18 +79,33 @@ int send_linef(int fd, const char *fmt, ...){
 }
 
 int recv_line(int fd, StreamBuf *sb, char *out, size_t outsz, int timeout_ms){
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start) < 0) return -1;
     while (1) {
         int r = sb_getline(sb, out, outsz);
         if (r != 0) return r;
 
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
-        int pr = poll(&pfd, 1, timeout_ms);
+        int remaining = timeout_ms;
+        if (timeout_ms >= 0) {
+            if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -1;
+            long long elapsed = (now.tv_sec - start.tv_sec) * 1000LL +
+                                (now.tv_nsec - start.tv_nsec) / 1000000;
+            remaining = elapsed >= timeout_ms ? 0 : timeout_ms - (int)elapsed;
+        }
+        int pr = poll(&pfd, 1, remaining);
         if (pr < 0 && errno == EINTR) continue;
-        if (pr <= 0) return -1;
+        if (pr <= 0) {
+            if (pr == 0) errno = ETIMEDOUT;
+            return -1;
+        }
 
         int n = sb_fill(sb, fd);
         if (n == 0) return 0;
-        if (n < 0) return -1;
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            return -1;
+        }
     }
 }
 
