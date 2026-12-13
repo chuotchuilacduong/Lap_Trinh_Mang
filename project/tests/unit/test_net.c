@@ -113,6 +113,12 @@ static void test_buffer_overflow_without_newline(void){
     CHECK_INT(sb_fill(&sb, sv[0]), -1);           // bo dem day, khong doc them
     CHECK_INT(sb_getline(&sb, out, sizeof(out)), -1);
     CHECK_INT(sb.len, 0);                          // da bo toan bo
+    // Duoi dong loi khong duoc xem nhu mot lenh moi.
+    CHECK_INT(write(sv[1], "QUIT\r\nOK\n", 9), 9);
+    CHECK_INT(sb_fill(&sb, sv[0]), 9);
+    CHECK_INT(sb_getline(&sb, out, sizeof(out)), 1);
+    CHECK_STR(out, "OK");
+    CHECK_INT(sb.discarding, 0);
     close_pair();
 }
 

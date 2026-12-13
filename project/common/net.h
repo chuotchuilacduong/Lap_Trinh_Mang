@@ -13,6 +13,7 @@
 typedef struct {
     char buf[SB_CAP];
     size_t len;
+    int discarding; /* Bo phan con lai cua dong vuot SB_CAP den newline. */
 } StreamBuf;
 
 void sb_init(StreamBuf *sb);

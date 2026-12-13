@@ -14,6 +14,7 @@
 
 void sb_init(StreamBuf *sb){
     sb->len = 0;
+    sb->discarding = 0;
 }
 
 int sb_fill(StreamBuf *sb, int fd){
@@ -24,11 +25,24 @@ int sb_fill(StreamBuf *sb, int fd){
 }
 
 int sb_getline(StreamBuf *sb, char *out, size_t outsz){
+again:
     char *nl = memchr(sb->buf, '\n', sb->len);
+    if (sb->discarding) {
+        if (nl == NULL) {
+            sb->len = 0;
+            return 0;
+        }
+        size_t skipped = (size_t)(nl - sb->buf) + 1;
+        memmove(sb->buf, sb->buf + skipped, sb->len - skipped);
+        sb->len -= skipped;
+        sb->discarding = 0;
+        goto again;
+    }
     if (nl == NULL) {
         // Bo dem day ma khong co '\n' -> dong qua dai, bo toan bo
         if (sb->len >= SB_CAP) {
             sb->len = 0;
+            sb->discarding = 1;
             return -1;
         }
         return 0;
