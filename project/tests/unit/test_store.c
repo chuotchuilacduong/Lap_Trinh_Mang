@@ -1,6 +1,9 @@
 /* Unit test cho controller/garden_store.c: luu tru vuon va thiet bi */
 #include "test.h"
 #include "garden_store.h"
+#include <errno.h>
+#include <sys/file.h>
+#include <sys/wait.h>
 
 static void reset(void){
     g_ngardens = 0;
@@ -124,6 +127,31 @@ static void test_save_replaces_file_atomically(void){
     CHECK(store_find_garden("New") != NULL);
 }
 
+static void test_save_rejects_stale_controller(void){
+    write_file("shared.txt", "G|A|original\n");
+    CHECK_INT(store_load("shared.txt"), 0);
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (child == 0) {
+        store_update_garden("A", "A", "other controller");
+        _exit(store_save() == 0 ? 0 : 1);
+    }
+    int status;
+    waitpid(child, &status, 0);
+    CHECK_INT(status, 0);
+    CHECK_INT(store_update_garden("A", "A", "stale edit"), 0);
+    CHECK_INT(store_save(), -1);
+    CHECK_INT(errno, ESTALE);
+    CHECK_INT(store_load("shared.txt"), 0);
+    CHECK_STR(store_find_garden("A")->location, "other controller");
+    int lock = open("shared.txt.lock", O_RDWR);
+    CHECK_INT(flock(lock, LOCK_EX | LOCK_NB), 0);
+    CHECK_INT(store_save(), -1);
+    close(lock);
+    CHECK_INT(store_save(), 0);
+    CHECK_INT(store_save(), 0);
+}
+
 int main(void){
     fprintf(stderr, "== test_store ==\n");
     RUN_TEST(test_load_missing_file);
@@ -134,5 +162,6 @@ int main(void){
     RUN_TEST(test_load_ignores_malformed_lines);
     RUN_TEST(test_save_fails_on_bad_path);
     RUN_TEST(test_save_replaces_file_atomically);
+    RUN_TEST(test_save_rejects_stale_controller);
     return TEST_SUMMARY("test_store");
 }

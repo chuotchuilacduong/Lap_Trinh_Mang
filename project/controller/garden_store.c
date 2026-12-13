@@ -11,6 +11,9 @@
 #include <ctype.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 
 Garden g_gardens[MAX_GARDENS];
 int g_ngardens = 0;
@@ -18,12 +21,28 @@ CDevice g_devices[MAX_CDEVICES];
 int g_ndevices = 0;
 
 static char store_path[256];
+static struct stat loaded_version;
+static int version_known, loaded_exists;
 
 int store_load(const char *path){
+    version_known = 0;
+    if (strlen(path) >= sizeof(store_path)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
     snprintf(store_path, sizeof(store_path), "%s", path);
     g_ngardens = g_ndevices = 0;
     FILE *f = fopen(path, "r");
-    if (f == NULL) return -1;
+    if (f == NULL) {
+        loaded_exists = 0;
+        version_known = errno == ENOENT;
+        return -1;
+    }
+    if (fstat(fileno(f), &loaded_version) != 0) {
+        fclose(f);
+        return -1;
+    }
+    loaded_exists = version_known = 1;
 
     char line[512];
     while (fgets(line, sizeof(line), f)) {
@@ -43,7 +62,7 @@ int store_load(const char *path){
     return 0;
 }
 
-int store_save(void){
+static int store_write(void){
     char temporary[sizeof(store_path) + 16];
     snprintf(temporary, sizeof(temporary), "%s.tmp.XXXXXX", store_path);
     int fd = mkstemp(temporary);
@@ -72,6 +91,39 @@ int store_save(void){
     unlink(temporary);
     errno = saved;
     return -1;
+}
+
+int store_save(void){
+    if (!version_known) { errno = EIO; return -1; }
+    char lock_path[sizeof(store_path) + 8];
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", store_path);
+    int lock = open(lock_path, O_CREAT | O_RDWR, 0600);
+    if (lock < 0) return -1;
+    int result = -1;
+    if (flock(lock, LOCK_EX | LOCK_NB) == 0) {
+        struct stat current;
+        int exists = stat(store_path, &current) == 0;
+        if (!exists && errno != ENOENT) goto done;
+        if (exists != loaded_exists || (exists &&
+            (current.st_dev != loaded_version.st_dev ||
+             current.st_ino != loaded_version.st_ino ||
+             current.st_size != loaded_version.st_size ||
+             current.st_mtim.tv_sec != loaded_version.st_mtim.tv_sec ||
+             current.st_mtim.tv_nsec != loaded_version.st_mtim.tv_nsec))) {
+            errno = ESTALE;
+            goto done;
+        }
+        result = store_write();
+        if (result == 0) {
+            version_known = stat(store_path, &loaded_version) == 0;
+            loaded_exists = 1;
+        }
+    }
+done:;
+    int saved = errno;
+    close(lock);
+    errno = saved;
+    return result;
 }
 
 Garden *store_find_garden(const char *name){

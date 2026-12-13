@@ -35,6 +35,17 @@ static char g_data_dir[200] = "data";
 static char g_bcast[64] = "255.255.255.255";
 static int g_scan_port = DEFAULT_SCAN_PORT;
 
+static int save_store_checked(void){
+    if (store_save() == 0) return 0;
+    if (errno == ESTALE)
+        printf("Khong luu: du lieu da duoc controller khac thay doi. Thay doi hien tai chi o bo nho; sao luu ghi chu, khoi dong lai va ap dung lai.\n");
+    else if (errno == EWOULDBLOCK || errno == EAGAIN)
+        printf("Khong luu: controller khac dang ghi du lieu. Hay thu lai.\n");
+    else
+        printf("Khong luu duoc du lieu: %s. Thay doi chi o bo nho.\n", strerror(errno));
+    return -1;
+}
+
 /* ===================== Nhap lieu ===================== */
 
 static int read_line(const char *prompt, char *buf, size_t sz){
@@ -121,7 +132,7 @@ static int link_request(Link *l, char *msg, size_t sz, const char *cmd){
 
 static void handle_unauthorized(CDevice *d){
     d->token[0] = '\0';
-    store_save();
+    save_store_checked();
     printf("Token khong con hieu luc (mat khau da doi hoac thiet bi khoi dong lai). Hay ket noi lai.\n");
 }
 
@@ -282,7 +293,7 @@ static int do_connect(CDevice *d){
         return -1;
     }
     snprintf(d->token, sizeof(d->token), "%s", token);
-    store_save();
+    save_store_checked();
     printf("Ket noi thanh cong toi %s (%s). Token: %s\n", d->id, type, token);
     return 0;
 }
@@ -320,7 +331,7 @@ static Garden *create_garden(void){
     Garden *g = store_add_garden(name, loc);
     if (g == NULL) printf("Vuon da ton tai hoac danh sach day\n");
     else {
-        store_save();
+        save_store_checked();
         printf("Da tao vuon %s\n", name);
     }
     return g;
@@ -529,7 +540,7 @@ static void edit_garden(void){
         printf("Khong the sua: ten trung, qua dai hoac chua ky tu khong hop le (dau cach trong ten, |, CR/LF).\n");
         return;
     }
-    if (store_save() < 0) {
+    if (save_store_checked() < 0) {
         printf("Da sua trong bo nho nhung khong luu duoc ra file. Hay kiem tra thu muc du lieu.\n");
         return;
     }
@@ -571,14 +582,14 @@ static void menu_gardens(void){
             if ((d = choose_device()) == NULL) break;
             if ((g = choose_garden(1)) == NULL) break;
             snprintf(d->garden, sizeof(d->garden), "%s", g->name);
-            store_save();
+            save_store_checked();
             printf("Da chuyen %s sang vuon %s\n", d->id, g->name);
             break;
         case 5:
             if ((d = choose_device()) == NULL) break;
             printf("Da xoa thiet bi %s khoi vuon %s\n", d->id, d->garden);
             store_remove_device(d);
-            store_save();
+            save_store_checked();
             break;
         case 6:
             if ((g = choose_garden(0)) == NULL) break;
@@ -588,7 +599,7 @@ static void menu_gardens(void){
                 char name[32];
                 snprintf(name, sizeof(name), "%s", g->name);
                 store_remove_garden(name);
-                store_save();
+                save_store_checked();
                 printf("Da xoa vuon %s\n", name);
             }
             break;
@@ -680,7 +691,7 @@ static void menu_scan(void){
         // Cap nhat dia chi neu thiet bi da biet doi IP/cong
         if (known && (strcmp(known->ip, found[i].ip) != 0 || known->port != found[i].port)) {
             store_add_device(known->garden, known->id, found[i].type, found[i].ip, found[i].port);
-            store_save();
+            save_store_checked();
         }
     }
 
@@ -698,7 +709,7 @@ static void menu_scan(void){
             printf("Danh sach thiet bi da day\n");
             continue;
         }
-        store_save();
+        save_store_checked();
         printf("Da them %s (%s) vao vuon %s\n", f->id, f->type, g->name);
     }
 }
