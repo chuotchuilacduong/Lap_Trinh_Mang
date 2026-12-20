@@ -286,6 +286,15 @@ static void send_log(Device *d, int fd, int n){
     for (int i = count - k; i < count; i++) send_linef(fd, "%s", ring[i % n]);
 }
 
+static int commit_device_state(Device *d, const Device *pending, int fd){
+    if (dev_save_state(pending) < 0) {
+        send_linef(fd, "%d Khong luu duoc trang thai thiet bi", RC_SERVER_ERROR);
+        return -1;
+    }
+    *d = *pending;
+    return 0;
+}
+
 static void cmd_set(Device *d, int fd, char **save, const Session *s){
     Device tmp = *d;
     char applied[512] = "";
@@ -317,8 +326,7 @@ static void cmd_set(Device *d, int fd, char **save, const Session *s){
         send_linef(fd, "%d Hmin phai nho hon Hmax", RC_BAD_REQUEST);
         return;
     }
-    *d = tmp;
-    dev_save_state(d);
+    if (commit_device_state(d, &tmp, fd) < 0) return;
     dev_log(d, "App %s cap nhat thong so: %s", s->app_id, applied);
     if (d->type == DEV_LIGHT) update_light(d);
     send_linef(fd, "%d Da cap nhat %d thong so", RC_OK, count);
@@ -386,13 +394,15 @@ int dev_handle_command(Device *d, int fd, char *line, const char *peer){
     if (strcasecmp(cmd, "CONNECT") == 0) {
         char *app = strtok_r(NULL, " \t", &save);
         char *pass = strtok_r(NULL, " \t", &save);
-        if (app == NULL || pass == NULL) {
+        if (!dev_valid_app_id(app) || pass == NULL) {
             send_linef(fd, "%d Cu phap: CONNECT <app_id> <password>", RC_BAD_REQUEST);
         } else if (strcmp(pass, d->password) != 0) {
             dev_log(d, "App %s (%s) ket noi that bai: sai mat khau", app, peer);
             send_linef(fd, "%d Sai mat khau", RC_WRONG_PASSWORD);
         } else {
-            Session *s = new_session(d, app);
+            Device pending = *d;
+            Session *s = new_session(&pending, app);
+            if (commit_device_state(d, &pending, fd) < 0) return 0;
             dev_log(d, "App %s (%s) ket noi thanh cong", app, peer);
             send_linef(fd, "%d %s %s %s", RC_OK, s->token, d->id, dev_type_name(d->type));
         }
@@ -418,17 +428,18 @@ int dev_handle_command(Device *d, int fd, char *line, const char *peer){
     if (strcasecmp(cmd, "CHPASS") == 0) {
         char *oldp = strtok_r(NULL, " \t", &save);
         char *newp = strtok_r(NULL, " \t", &save);
-        if (oldp == NULL || newp == NULL || strlen(newp) >= sizeof(d->password)) {
+        if (oldp == NULL || newp == NULL || strlen(newp) >= sizeof(d->password) || strpbrk(newp, "\r\n")) {
             send_linef(fd, "%d Cu phap: CHPASS <token> <mat khau cu> <mat khau moi>", RC_BAD_REQUEST);
         } else if (strcmp(oldp, d->password) != 0) {
             dev_log(d, "App %s doi mat khau that bai: sai mat khau cu", s->app_id);
             send_linef(fd, "%d Mat khau cu khong dung", RC_WRONG_PASSWORD);
         } else {
-            strcpy(d->password, newp);
+            Device pending = *d;
+            strcpy(pending.password, newp);
             // Huy token cua cac app khac: ho phai ket noi lai bang mat khau moi
             for (int i = 0; i < MAX_SESSIONS; i++)
-                if (&d->sessions[i] != s) d->sessions[i].token[0] = '\0';
-            dev_save_state(d);
+                if (&d->sessions[i] != s) pending.sessions[i].token[0] = '\0';
+            if (commit_device_state(d, &pending, fd) < 0) return 0;
             dev_log(d, "App %s da doi mat khau", s->app_id);
             send_linef(fd, "%d Doi mat khau thanh cong", RC_OK);
         }
@@ -437,9 +448,10 @@ int dev_handle_command(Device *d, int fd, char *line, const char *peer){
         if (arg == NULL || (strcasecmp(arg, "ON") != 0 && strcasecmp(arg, "OFF") != 0)) {
             send_linef(fd, "%d Cu phap: POWER <token> ON|OFF", RC_BAD_REQUEST);
         } else {
-            d->power = strcasecmp(arg, "ON") == 0;
-            if (d->type == DEV_SENSOR && d->power) d->next_record = g_sim_min;
-            dev_save_state(d);
+            Device pending = *d;
+            pending.power = strcasecmp(arg, "ON") == 0;
+            if (pending.type == DEV_SENSOR && pending.power) pending.next_record = g_sim_min;
+            if (commit_device_state(d, &pending, fd) < 0) return 0;
             dev_log(d, "App %s %s thiet bi", s->app_id, d->power ? "BAT" : "TAT");
             if (d->type == DEV_LIGHT) update_light(d);
             send_linef(fd, "%d Thiet bi da %s", RC_OK, d->power ? "BAT" : "TAT");
@@ -449,9 +461,10 @@ int dev_handle_command(Device *d, int fd, char *line, const char *peer){
     } else if (strcasecmp(cmd, "SET") == 0) {
         cmd_set(d, fd, &save, s);
     } else if (strcasecmp(cmd, "RESET") == 0) {
-        dev_set_default_params(d);
-        d->next_record = g_sim_min + d->interval;
-        dev_save_state(d);
+        Device pending = *d;
+        dev_set_default_params(&pending);
+        pending.next_record = g_sim_min + pending.interval;
+        if (commit_device_state(d, &pending, fd) < 0) return 0;
         dev_log(d, "App %s khoi tao lai thong so mac dinh", s->app_id);
         if (d->type == DEV_LIGHT) update_light(d);
         send_linef(fd, "%d Da khoi tao thong so mac dinh", RC_OK);

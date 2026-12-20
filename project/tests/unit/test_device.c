@@ -103,6 +103,7 @@ static void test_state_save_and_load(void){
     CHECK(e.hmin == 20 && e.hmax == 80 && e.water_vol == 5);
     CHECK_INT(e.n_water_times, 2);
     CHECK_INT(e.water_times[1], 11 * 60 + 30);
+    CHECK_INT(cmd(&e, "INFO %s", tok), RC_OK);
 
     // File trang thai co thong so mau thuan -> quay ve mac dinh; dong rac bi bo qua
     write_file("state/STATE-2.state", "type=PUMP\nrac\npassword=x\npower=1\nhmin=90\nhmax=10\n");
@@ -112,6 +113,24 @@ static void test_state_save_and_load(void){
     CHECK_STR(f.password, "x");
     CHECK(f.hmin == 30 && f.hmax == 70);
     CHECK_INT(dev_load_state(&(Device){ .id = "KHONG-CO" }), -1);
+}
+
+static void test_failed_state_write_keeps_settings(void){
+    Device d;
+    char token[32];
+    make(&d, DEV_PUMP, "UNSAVED-1");
+    login(&d, "A", token);
+    CHECK_INT(rename("state/UNSAVED-1.state", "state/UNSAVED-1.backup"), 0);
+    CHECK_INT(mkdir("state/UNSAVED-1.state", 0700), 0);
+    CHECK_INT(cmd(&d, "POWER %s OFF", token), RC_SERVER_ERROR);
+    CHECK_INT(cmd(&d, "SET %s vol=20", token), RC_SERVER_ERROR);
+    CHECK_INT(cmd(&d, "CHPASS %s pw new", token), RC_SERVER_ERROR);
+    CHECK_INT(cmd(&d, "CONNECT A pw"), RC_SERVER_ERROR);
+    CHECK_INT(d.power, 1);
+    CHECK(d.water_vol == 10);
+    CHECK_STR(d.password, "pw");
+    CHECK_INT(cmd(&d, "INFO %s", token), RC_OK);
+    fclose(d.logf);
 }
 
 /* ===================== Xac thuc ===================== */
@@ -589,6 +608,7 @@ int main(void){
     RUN_TEST(test_type_names);
     RUN_TEST(test_init_defaults_and_log);
     RUN_TEST(test_state_save_and_load);
+    RUN_TEST(test_failed_state_write_keeps_settings);
     RUN_TEST(test_connect_and_auth);
     RUN_TEST(test_session_reuse_and_eviction);
     RUN_TEST(test_change_password);

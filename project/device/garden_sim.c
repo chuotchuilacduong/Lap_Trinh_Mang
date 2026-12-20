@@ -25,9 +25,11 @@
 
 #include "net.h"
 #include "device.h"
+#include "sim_session.h"
 
 #define MAX_DEVICES 16
 #define MAX_CONNS 1000
+#define CHECKPOINT_MS 5000
 
 typedef struct {
     int fd;
@@ -252,7 +254,18 @@ int main(int argc, char *argv[]){
     for (int i = 0; i < n_devices; i++) {
         Device *d = &devices[i];
         // Khoi tao thong so: lay tu file trang thai neu da co, nguoc lai dung mac dinh
-        if (dev_load_state(d) < 0) dev_save_state(d);
+        if (dev_load_state(d) < 0 && (errno != ENOENT || dev_save_state(d) < 0)) {
+            fprintf(stderr, "Khong khoi tao duoc trang thai %s: %s\n", d->id, strerror(errno));
+            goto cleanup;
+        }
+    }
+    int loaded_session = sim_session_load(devices, n_devices);
+    if (loaded_session < 0 || (loaded_session > 0 && sim_session_save(devices, n_devices) < 0)) {
+        perror("Khong khoi tao duoc phien mo phong");
+        goto cleanup;
+    }
+    for (int i = 0; i < n_devices; i++) {
+        Device *d = &devices[i];
         dev_open_log(d);
         printf("Thiet bi %-10s loai %-10s cong TCP %d (%s)\n",
                d->id, dev_type_name(d->type), d->port, d->power ? "BAT" : "TAT");
@@ -263,6 +276,7 @@ int main(int argc, char *argv[]){
 
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
+    long initial_minute = g_sim_min, last_checkpoint_ms = 0;
 
     struct pollfd pfds[1 + MAX_DEVICES + MAX_CONNS];
     int owner[1 + MAX_DEVICES + MAX_CONNS];   // vi tri trong conns[] cua tung pollfd ket noi
@@ -292,27 +306,33 @@ int main(int argc, char *argv[]){
         }
 
         // Tien dong ho mo phong theo thoi gian thuc
-        long target = elapsed_ms(&start) * speed / 1000;
+        long elapsed = elapsed_ms(&start);
+        long target = initial_minute + elapsed * speed / 1000;
         while (g_sim_min < target) {
             g_sim_min++;
             env_tick();
             for (int i = 0; i < n_devices; i++) dev_tick(&devices[i]);
         }
-        if (ready <= 0) continue;
-
-        if (pfds[0].revents & POLLIN) handle_scan(udp);
-        for (int i = 0; i < n_devices; i++)
-            if (pfds[1 + i].revents & POLLIN) accept_conn(&devices[i]);
-        for (int i = first_conn; i < nfds; i++)
-            if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR)) handle_conn(&conns[owner[i]]);
+        if (ready > 0) {
+            if (pfds[0].revents & POLLIN) handle_scan(udp);
+            for (int i = 0; i < n_devices; i++)
+                if (pfds[1 + i].revents & POLLIN) accept_conn(&devices[i]);
+            for (int i = first_conn; i < nfds; i++)
+                if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR)) handle_conn(&conns[owner[i]]);
+        }
+        if (elapsed - last_checkpoint_ms >= CHECKPOINT_MS) {
+            if (sim_session_save(devices, n_devices) < 0) perror("Khong luu duoc phien mo phong");
+            last_checkpoint_ms = elapsed;
+        }
     }
 
     printf("\nDang dung mo phong...\n");
     for (int i = 0; i < MAX_CONNS; i++)
         if (conns[i].fd >= 0) close(conns[i].fd);
-    for (int i = 0; i < n_devices; i++) {
-        dev_log(&devices[i], "Tat chuong trinh mo phong");
-        dev_save_state(&devices[i]);
+    for (int i = 0; i < n_devices; i++) dev_log(&devices[i], "Tat chuong trinh mo phong");
+    if (sim_session_save(devices, n_devices) < 0) {
+        perror("Khong luu duoc phien mo phong");
+        result = 1;
     }
 cleanup:
     for (int i = 0; i < n_devices; i++) {

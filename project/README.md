@@ -15,6 +15,26 @@ ghi lại chỉnh sửa chưa lưu, khởi động lại controller rồi áp d�
 Nên dùng thư mục `-d` riêng cho mỗi ứng dụng; cơ chế này không tự hợp nhất dữ liệu.
 Khóa bảo vệ các controller cùng dùng cơ chế này trên hệ thống file cục bộ Linux.
 
+### Tiếp tục phiên mô phỏng
+
+`garden_sim` tạo `state/<ID nhỏ nhất của vườn>.session` khi chưa có file. File
+giữ đồng hồ, môi trường đất, số đo gần nhất, lượng nước và phân đã dùng, điện
+năng và thời gian bật đèn thủ công. Simulator ghi bản mới khoảng mỗi 5 giây
+và khi thoát bằng Ctrl+C hoặc SIGTERM. Nếu tiến trình bị dừng đột ngột, lần
+chạy sau tiếp tục từ bản ghi gần nhất. Thời gian tắt không làm đồng hồ mô
+phỏng tiến lên.
+
+`state/<ID>.state` giữ cấu hình, mật khẩu, trạng thái bật/tắt và token của
+thiết bị. Simulator lưu các thay đổi này trước khi xác nhận thành công, nên
+controller có thể dùng lại token sau khi khởi động. Đổi mật khẩu vẫn hủy
+token của các App ID khác. Mỗi simulator giữ khóa trên ID thiết bị suốt
+phiên chạy để chỉ một tiến trình được ghi trạng thái của ID đó trong cùng
+thư mục `state/`.
+
+Chạy lại trong cùng thư mục với cùng tập ID và loại thiết bị để phục hồi
+phiên. Thay đổi tập thiết bị bắt đầu phép mô phỏng mới, thiết lập của các
+thiết bị đã có vẫn được đọc từ file `.state`.
+
 ## Chạy
 
 ```bash
@@ -27,6 +47,7 @@ make
 - **Muốn có app thứ hai** (App ID khác): chạy `./bin/controller -d data2`.
 - **Dữ liệu sinh ra khi chạy** (xoá bằng `make reset-data`):
   - `state/<ID>.state`: thông số và mật khẩu của thiết bị.
+  - `state/<ID>.session`: bản ghi phiên mô phỏng để tiếp tục sau khi khởi động lại.
   - `logs/<ID>.log`: log hoạt động của thiết bị.
   - `data/`: App ID, danh sách vườn và token.
 - **Khi chạy trên 2 máy** mà không quét thấy thiết bị (broadcast thường không qua được WSL2), dùng `-b <IP máy chạy garden_sim>`.
@@ -107,12 +128,17 @@ make load-test         # test chịu tải
 
 | File | Độ phủ |
 |---|---|
-| `net.c` | 97,8% |
-| `device.c` | 97,6% |
-| `garden_sim.c` | 98,8% |
-| `garden_store.c` | 100% |
-| `controller.c` | 98,8% |
-| **Tổng** | **98,4%** |
+| `atomic_file.c` | 88,2% |
+| `net.c` | 96,5% |
+| `device.c` | 97,9% |
+| `device_settings.c` | 97,0% |
+| `sim_session.c` | 97,5% |
+| `garden_sim.c` | 93,4% |
+| `garden_store.c` | 93,8% |
+| `controller.c` | 93,3% |
+| `device_menu.c` | 100% |
+| `garden_menu.c` | 100% |
+| **Tổng** | **96,6%** |
 
 **Chịu tải.** Đo trên WSL2 qua localhost, chạy `run_load_test.sh -c 500 -r 400 -k 950`:
 
@@ -130,14 +156,13 @@ make load-test         # test chịu tải
 - Tối đa 256 phiên mỗi thiết bị.
 - Server chỉ có một luồng.
 - Mật khẩu và token truyền dạng văn bản thường.
-- Token mất khi khởi động lại `garden_sim`.
 
 ## Cấu trúc
 
 ```
-common/      protocol.h, net.c/h       giao thức, bộ đệm dòng, gửi/nhận
-device/      garden_sim.c, device.c/h  vòng lặp poll, logic thiết bị
-controller/  controller.c, garden_store.c/h
+common/      protocol.h, net.c/h, atomic_file.c/h
+device/      garden_sim.c, device.c/h, device_settings.c/h, sim_session.c/h
+controller/  controller.c, controller_ui.h, device_menu.c/h, garden_menu.c, garden_store.c/h
 config/      garden1.conf, garden2.conf
 tests/       unit/, load/, test_*.py, coverage_report.py
 ```

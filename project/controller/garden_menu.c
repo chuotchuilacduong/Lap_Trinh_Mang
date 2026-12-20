@@ -161,7 +161,7 @@ static void show_garden_resources(Garden *g){
                    resources[i].received, resources[i].expected,
                    resources[i].received < resources[i].expected ? " - CHUA DAY DU" : "");
     }
-    printf("Chi cong chi so doc duoc; moi thiet bi tinh tu luc khoi dong, khong phai theo ngay.\n"
+    printf("Chi cong chi so doc duoc; moi thiet bi tinh tu dau phien mo phong, khong phai theo ngay.\n"
            "Nuoc chi gom cac bom tuoi, khong gom nuoc hoa phan.\n");
 }
 

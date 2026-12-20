@@ -215,12 +215,12 @@ static void test_main_loop(void){
     check_scan();
     check_tcp_session();
     usleep(300000);                       // ~180 phut mo phong troi qua
-    CHECK(g_sim_min > 60);
     check_connection_limit();
 
     kill(getpid(), SIGTERM);              // dung nhu khi nguoi dung nhan Ctrl+C
     pthread_join(th, NULL);
     CHECK_INT(args.ret, 0);
+    CHECK(g_sim_min > 60);
 
     char buf[65536];
     read_file("logs/S1.log", buf, sizeof(buf));
@@ -229,6 +229,39 @@ static void test_main_loop(void){
     CHECK_HAS(buf, "Tat chuong trinh mo phong");
     read_file("state/L1.state", buf, sizeof(buf));
     CHECK_HAS(buf, "type=LIGHT");
+}
+
+static void test_restore_checkpoint(void){
+    Device previous[2], restored[2];
+    dev_init(&previous[0], DEV_PUMP, "CP-A", "pw", 1);
+    dev_init(&previous[1], DEV_SENSOR, "CP-B", "pw", 2);
+    g_start_tod = 60;
+    g_sim_min = 200;
+    g_env = (Environment){ 80, 20, 10, 50 };
+    previous[0].total_water = 12.5;
+    previous[0].last_auto = 199;
+    previous[1].last_reading = g_env;
+    previous[1].last_record_at = 180;
+    CHECK_INT(sim_session_load(previous, 2), 1);
+    CHECK_INT(sim_session_save(previous, 2), 0);
+
+    dev_init(&restored[0], DEV_SENSOR, "CP-B", "pw", 2);
+    dev_init(&restored[1], DEV_PUMP, "CP-A", "pw", 1);
+    g_sim_min = 0;
+    g_start_tod = 0;
+    CHECK_INT(sim_session_load(restored, 2), 0);
+    CHECK_INT(g_sim_min, 200);
+    CHECK_INT(g_start_tod, 60);
+    CHECK(g_env.humidity == 80);
+    CHECK(restored[1].total_water == 12.5);
+    CHECK_INT(restored[1].last_auto, 199);
+    CHECK_INT(restored[0].last_record_at, 180);
+    CHECK(restored[0].last_reading.k == 50);
+    CHECK_INT(sim_session_load(previous, 1), 1);
+
+    write_file("state/CP-A.session", "GARDEN_SESSION 1 2 200 60\n80 20 10 50\nCP-A PUMP");
+    CHECK_INT(sim_session_load(previous, 2), -1);
+    CHECK_INT(errno, EINVAL);
 }
 
 int main(void){
@@ -244,5 +277,6 @@ int main(void){
     RUN_TEST(test_open_udp);
     RUN_TEST(test_main_errors);
     RUN_TEST(test_main_loop);
+    RUN_TEST(test_restore_checkpoint);
     return TEST_SUMMARY("test_sim");
 }

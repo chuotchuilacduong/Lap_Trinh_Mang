@@ -19,6 +19,7 @@ SOURCES = [
     "common/net.c",
     "device/device.c",
     "device/device_settings.c",
+    "device/sim_session.c",
     "device/garden_sim.c",
     "controller/garden_store.c",
     "controller/controller.c",

@@ -1,5 +1,7 @@
 #include "device_settings.h"
+#include "atomic_file.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -201,17 +203,45 @@ void dev_init(Device *d, DevType type, const char *id, const char *password, int
     d->next_record = d->interval;
 }
 
-void dev_save_state(Device *d){
-    char path[128], params[512];
-    state_path(d, path, sizeof(path));
-    FILE *f = fopen(path, "w");
-    if (f == NULL) return;
+int dev_valid_app_id(const char *id){
+    if (id == NULL || !*id || strlen(id) >= sizeof(((Session *)0)->app_id)) return 0;
+    for (const unsigned char *p = (const unsigned char *)id; *p; p++)
+        if (isspace(*p) || iscntrl(*p)) return 0;
+    return 1;
+}
+
+static int write_state(FILE *f, const void *data){
+    const Device *d = data;
+    char params[512];
     dev_format_params(d, params, sizeof(params));
     for (char *p = params; *p; p++)
         if (*p == ' ') *p = '\n';
-    fprintf(f, "type=%s\npassword=%s\npower=%d\n%s\n",
-            dev_type_name(d->type), d->password, d->power, params);
-    fclose(f);
+    if (fprintf(f, "type=%s\npassword=%s\npower=%d\n%s\n",
+                dev_type_name(d->type), d->password, d->power, params) < 0) return -1;
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        const Session *s = &d->sessions[i];
+        if (s->token[0] && fprintf(f, "session=%s %s %ld\n", s->token, s->app_id, s->created) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+int dev_save_state(const Device *d){
+    char path[128];
+    state_path(d, path, sizeof(path));
+    return atomic_write_file(path, write_state, d);
+}
+
+static int parse_session(const char *line, Session *session){
+    char token[64], app[64], extra;
+    long created;
+    if (sscanf(line, "%63s %63s %ld %c", token, app, &created, &extra) != 3 ||
+        strlen(token) != TOKEN_LEN || strspn(token, "0123456789abcdef") != TOKEN_LEN ||
+        !dev_valid_app_id(app) || created < 0) return -1;
+    memcpy(session->token, token, TOKEN_LEN + 1);
+    memcpy(session->app_id, app, strlen(app) + 1);
+    session->created = created;
+    return 0;
 }
 
 int dev_load_state(Device *d){
@@ -220,18 +250,27 @@ int dev_load_state(Device *d){
     FILE *f = fopen(path, "r");
     if (f == NULL) return -1;
 
+    Device loaded = *d;
+    memset(loaded.sessions, 0, sizeof(loaded.sessions));
+    int sessions = 0, same_type = 1;
     while (fgets(line, sizeof(line), f)) {
         line[strcspn(line, "\r\n")] = '\0';
         char *eq = strchr(line, '=');
         if (eq == NULL) continue;
         *eq = '\0';
         const char *key = line, *val = eq + 1;
-        if (strcmp(key, "password") == 0) snprintf(d->password, sizeof(d->password), "%s", val);
-        else if (strcmp(key, "power") == 0) d->power = atoi(val) ? 1 : 0;
-        else if (strcmp(key, "type") != 0) dev_apply_param(d, key, val);
+        if (strcmp(key, "password") == 0) snprintf(loaded.password, sizeof(loaded.password), "%s", val);
+        else if (strcmp(key, "power") == 0) loaded.power = atoi(val) ? 1 : 0;
+        else if (strcmp(key, "type") == 0) same_type = strcmp(val, dev_type_name(loaded.type)) == 0;
+        else if (strcmp(key, "session") == 0) {
+            if (sessions < MAX_SESSIONS && parse_session(val, &loaded.sessions[sessions]) == 0) sessions++;
+        } else dev_apply_param(&loaded, key, val);
     }
-    fclose(f);
-    if (dev_check_params(d) < 0) dev_set_default_params(d);
-    d->next_record = g_sim_min + d->interval;
+    int failed = ferror(f);
+    if (fclose(f) < 0 || failed) return -1;
+    if (!same_type) memset(loaded.sessions, 0, sizeof(loaded.sessions));
+    if (dev_check_params(&loaded) < 0) dev_set_default_params(&loaded);
+    loaded.next_record = g_sim_min + loaded.interval;
+    *d = loaded;
     return 0;
 }
