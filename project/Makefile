@@ -7,7 +7,7 @@ HEADERS = $(wildcard common/*.h device/*.h controller/*.h)
 
 all: $(BIN)/garden_sim $(BIN)/controller
 
-$(BIN)/garden_sim: device/garden_sim.c device/device.c common/net.c $(HEADERS) | $(BIN)
+$(BIN)/garden_sim: device/garden_sim.c device/device.c device/device_settings.c common/net.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -Idevice -o $@ $(filter %.c,$^) $(LDLIBS)
 
 $(BIN)/controller: controller/controller.c controller/device_menu.c controller/garden_menu.c controller/garden_store.c common/net.c common/atomic_file.c $(HEADERS) | $(BIN)
@@ -35,11 +35,11 @@ $(COV)/%.o: %.c $(HEADERS) tests/unit/test.h | $(COV)
 $(COV)/test_net: $(COV)/test_net.o $(COV)/net.o
 $(COV)/test_store: $(COV)/test_store.o $(COV)/garden_store.o $(COV)/atomic_file.o
 $(COV)/test_garden_store: $(COV)/test_garden_store.o $(COV)/garden_store.o $(COV)/atomic_file.o
-$(COV)/test_device: $(COV)/test_device.o $(COV)/device.o $(COV)/net.o
-$(COV)/test_sim: $(COV)/test_sim.o $(COV)/device.o $(COV)/net.o
+$(COV)/test_device: $(COV)/test_device.o $(COV)/device.o $(COV)/device_settings.o $(COV)/net.o
+$(COV)/test_sim: $(COV)/test_sim.o $(COV)/device.o $(COV)/device_settings.o $(COV)/net.o
 $(COV)/test_controller: $(COV)/test_controller.o $(COV)/device_menu.o $(COV)/garden_menu.o $(COV)/garden_store.o $(COV)/net.o $(COV)/atomic_file.o
 # Ban garden_sim co do do phu, duoc test_controller chay lam thiet bi that
-$(COV)/garden_sim: $(COV)/garden_sim.o $(COV)/device.o $(COV)/net.o
+$(COV)/garden_sim: $(COV)/garden_sim.o $(COV)/device.o $(COV)/device_settings.o $(COV)/net.o
 
 $(addprefix $(COV)/,$(UNIT_TESTS)) $(COV)/garden_sim:
 	$(CC) --coverage -o $@ $^ -lm -lpthread

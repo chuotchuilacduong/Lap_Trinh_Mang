@@ -18,6 +18,7 @@ SOURCES = [
     "common/atomic_file.c",
     "common/net.c",
     "device/device.c",
+    "device/device_settings.c",
     "device/garden_sim.c",
     "controller/garden_store.c",
     "controller/controller.c",

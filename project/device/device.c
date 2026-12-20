@@ -1,15 +1,13 @@
-#include "device.h"
+#include "device_settings.h"
 #include "net.h"
 
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <stdarg.h>
-#include <math.h>
 #include <fcntl.h>
 #include <unistd.h>
 
-#define AUTO_COOLDOWN 15     // phut toi thieu giua 2 lan tu dong tuoi/bon theo nguong
 #define WATER_EFFECT 1.5     // moi lit nuoc lam tang do am 1.5%
 #define FERT_EFFECT 0.5      // moi gam phan lam tang N, P, K 0.5 mg/kg
 #define LOG_LINE 256
@@ -42,247 +40,16 @@ static int sim_day(void){
     return (int)((g_start_tod + g_sim_min) / 1440) + 1;
 }
 
-static void fmt_hm(int minutes, char *buf){
-    sprintf(buf, "%02d:%02d", (minutes / 60) % 24, minutes % 60);
-}
-
-static int parse_hm(const char *s, int *out){
-    int h, m, used = 0;
-    if (sscanf(s, "%d:%d%n", &h, &m, &used) != 2 || s[used] != '\0') return -1;
-    if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
-    *out = h * 60 + m;
-    return 0;
-}
-
-/* ===================== Thong so ===================== */
-
-static void set_default_params(Device *d){
-    d->interval = 30;
-
-    d->hmin = 30;
-    d->hmax = 70;
-    d->water_vol = 10;
-    d->water_times[0] = 6 * 60;
-    d->water_times[1] = 17 * 60;
-    d->n_water_times = 2;
-
-    d->nmin = 20;
-    d->pmin = 15;
-    d->kmin = 18;
-    d->conc = 2;
-    d->fert_vol = 5;
-
-    d->watt = 100;
-    d->light_on_at[0] = 18 * 60;
-    d->light_off_at[0] = 22 * 60;
-    d->n_light_slots = 1;
-}
-
-static int parse_num(const char *s, double *out, double lo, double hi){
-    char *end;
-    double x = strtod(s, &end);
-    if (end == s || *end != '\0' || !isfinite(x) || x < lo || x > hi) return -1;
-    *out = x;
-    return 0;
-}
-
-/* "06:00,17:30" hoac "none" */
-static int parse_times(const char *val, int *arr, int *n){
-    if (strcasecmp(val, "none") == 0) {
-        *n = 0;
-        return 0;
-    }
-    char tmp[256], *save;
-    snprintf(tmp, sizeof(tmp), "%s", val);
-    int cnt = 0;
-    for (char *p = strtok_r(tmp, ",", &save); p; p = strtok_r(NULL, ",", &save)) {
-        if (cnt >= MAX_SLOTS || parse_hm(p, &arr[cnt]) < 0) return -1;
-        cnt++;
-    }
-    if (cnt == 0) return -1;
-    *n = cnt;
-    return 0;
-}
-
-/* "18:00-22:00,04:00-06:00" hoac "none" */
-static int parse_slots(const char *val, int *on, int *off, int *n){
-    if (strcasecmp(val, "none") == 0) {
-        *n = 0;
-        return 0;
-    }
-    char tmp[256], *save;
-    snprintf(tmp, sizeof(tmp), "%s", val);
-    int cnt = 0;
-    for (char *p = strtok_r(tmp, ",", &save); p; p = strtok_r(NULL, ",", &save)) {
-        char *dash = strchr(p, '-');
-        if (cnt >= MAX_SLOTS || dash == NULL) return -1;
-        *dash = '\0';
-        if (parse_hm(p, &on[cnt]) < 0 || parse_hm(dash + 1, &off[cnt]) < 0 || on[cnt] == off[cnt]) return -1;
-        cnt++;
-    }
-    if (cnt == 0) return -1;
-    *n = cnt;
-    return 0;
-}
-
-static void format_times(const int *arr, int n, char *buf){
-    if (n == 0) {
-        strcpy(buf, "none");
-        return;
-    }
-    buf[0] = '\0';
-    for (int i = 0; i < n; i++) {
-        char hm[8];
-        fmt_hm(arr[i], hm);
-        if (i > 0) strcat(buf, ",");
-        strcat(buf, hm);
-    }
-}
-
-static void format_slots(const int *on, const int *off, int n, char *buf){
-    if (n == 0) {
-        strcpy(buf, "none");
-        return;
-    }
-    buf[0] = '\0';
-    for (int i = 0; i < n; i++) {
-        char a[8], b[8];
-        fmt_hm(on[i], a);
-        fmt_hm(off[i], b);
-        if (i > 0) strcat(buf, ",");
-        strcat(buf, a);
-        strcat(buf, "-");
-        strcat(buf, b);
-    }
-}
-
-/* Gan 1 thong so theo loai thiet bi. Tra ve 0 neu hop le */
-static int apply_param(Device *d, const char *key, const char *val){
-    double x;
-    switch (d->type) {
-    case DEV_SENSOR:
-        if (strcmp(key, "interval") == 0) {
-            if (parse_num(val, &x, 1, 1440) < 0) return -1;
-            d->interval = (int)x;
-            d->next_record = g_sim_min + d->interval;
-            return 0;
-        }
-        break;
-    case DEV_PUMP:
-        if (strcmp(key, "hmin") == 0) return parse_num(val, &d->hmin, 0, 100);
-        if (strcmp(key, "hmax") == 0) return parse_num(val, &d->hmax, 0, 100);
-        if (strcmp(key, "vol") == 0) return parse_num(val, &d->water_vol, 0.1, 1000);
-        if (strcmp(key, "times") == 0) return parse_times(val, d->water_times, &d->n_water_times);
-        break;
-    case DEV_FERTILIZER:
-        if (strcmp(key, "nmin") == 0) return parse_num(val, &d->nmin, 0, 1000);
-        if (strcmp(key, "pmin") == 0) return parse_num(val, &d->pmin, 0, 1000);
-        if (strcmp(key, "kmin") == 0) return parse_num(val, &d->kmin, 0, 1000);
-        if (strcmp(key, "conc") == 0) return parse_num(val, &d->conc, 0.1, 100);
-        if (strcmp(key, "vol") == 0) return parse_num(val, &d->fert_vol, 0.1, 1000);
-        break;
-    case DEV_LIGHT:
-        if (strcmp(key, "watt") == 0) return parse_num(val, &d->watt, 1, 10000);
-        if (strcmp(key, "times") == 0) return parse_slots(val, d->light_on_at, d->light_off_at, &d->n_light_slots);
-        break;
-    default:
-        break;
-    }
-    return -1;
-}
-
-static int check_params(const Device *d){
-    if (d->type == DEV_PUMP && d->hmin >= d->hmax) return -1;
-    return 0;
-}
-
-/* Dinh dang thong so dang "key=value key=value" (cung cu phap voi lenh SET) */
-static void format_params(const Device *d, char *buf, size_t sz){
-    char t[256];
-    switch (d->type) {
-    case DEV_SENSOR:
-        snprintf(buf, sz, "interval=%d", d->interval);
-        break;
-    case DEV_PUMP:
-        format_times(d->water_times, d->n_water_times, t);
-        snprintf(buf, sz, "hmin=%g hmax=%g vol=%g times=%s", d->hmin, d->hmax, d->water_vol, t);
-        break;
-    case DEV_FERTILIZER:
-        snprintf(buf, sz, "nmin=%g pmin=%g kmin=%g conc=%g vol=%g",
-                 d->nmin, d->pmin, d->kmin, d->conc, d->fert_vol);
-        break;
-    case DEV_LIGHT:
-        format_slots(d->light_on_at, d->light_off_at, d->n_light_slots, t);
-        snprintf(buf, sz, "watt=%g times=%s", d->watt, t);
-        break;
-    default:
-        buf[0] = '\0';
-    }
-}
-
 /* ===================== Khoi tao, luu trang thai, log ===================== */
 
 static void log_path(const Device *d, char *buf, size_t sz){
     snprintf(buf, sz, "logs/%s.log", d->id);
 }
 
-static void state_path(const Device *d, char *buf, size_t sz){
-    snprintf(buf, sz, "state/%s.state", d->id);
-}
-
-void dev_init(Device *d, DevType type, const char *id, const char *password, int port){
-    memset(d, 0, sizeof(*d));
-    d->type = type;
-    snprintf(d->id, sizeof(d->id), "%s", id);
-    snprintf(d->password, sizeof(d->password), "%s", password);
-    d->port = port;
-    d->power = 1;
-    d->listen_fd = -1;
-    d->last_record_at = -1;
-    d->last_auto = -AUTO_COOLDOWN;
-    set_default_params(d);
-    d->next_record = d->interval;
-}
-
 void dev_open_log(Device *d){
     char path[128];
     log_path(d, path, sizeof(path));
     d->logf = fopen(path, "a");
-}
-
-void dev_save_state(Device *d){
-    char path[128], params[512];
-    state_path(d, path, sizeof(path));
-    FILE *f = fopen(path, "w");
-    if (f == NULL) return;
-    format_params(d, params, sizeof(params));
-    for (char *p = params; *p; p++)
-        if (*p == ' ') *p = '\n';
-    fprintf(f, "type=%s\npassword=%s\npower=%d\n%s\n",
-            dev_type_name(d->type), d->password, d->power, params);
-    fclose(f);
-}
-
-int dev_load_state(Device *d){
-    char path[128], line[512];
-    state_path(d, path, sizeof(path));
-    FILE *f = fopen(path, "r");
-    if (f == NULL) return -1;
-
-    while (fgets(line, sizeof(line), f)) {
-        line[strcspn(line, "\r\n")] = '\0';
-        char *eq = strchr(line, '=');
-        if (eq == NULL) continue;
-        *eq = '\0';
-        const char *key = line, *val = eq + 1;
-        if (strcmp(key, "password") == 0) snprintf(d->password, sizeof(d->password), "%s", val);
-        else if (strcmp(key, "power") == 0) d->power = atoi(val) ? 1 : 0;
-        else if (strcmp(key, "type") != 0) apply_param(d, key, val);
-    }
-    fclose(f);
-    if (check_params(d) < 0) set_default_params(d);
-    d->next_record = g_sim_min + d->interval;
-    return 0;
 }
 
 void dev_log(Device *d, const char *fmt, ...){
@@ -292,7 +59,7 @@ void dev_log(Device *d, const char *fmt, ...){
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
 
-    fmt_hm(sim_tod(), hm);
+    dev_fmt_hm(sim_tod(), hm);
     if (d->logf) {
         fprintf(d->logf, "[Ngay %d %s] %s\n", sim_day(), hm, msg);
         fflush(d->logf);
@@ -385,7 +152,7 @@ void dev_tick(Device *d){
         // Co che 1: tuoi theo lich neu do am khong vuot Hmax
         for (int i = 0; i < d->n_water_times; i++) {
             if (d->water_times[i] != tod) continue;
-            fmt_hm(tod, hm);
+            dev_fmt_hm(tod, hm);
             if (g_env.humidity <= d->hmax) {
                 snprintf(reason, sizeof(reason), "lich tuoi %s", hm);
                 do_water(d, d->water_vol, reason);
@@ -455,8 +222,8 @@ static Session *new_session(Device *d, const char *app_id){
 
 static void send_info(Device *d, int fd){
     char buf[1024], params[512], hm[8];
-    fmt_hm(sim_tod(), hm);
-    format_params(d, params, sizeof(params));
+    dev_fmt_hm(sim_tod(), hm);
+    dev_format_params(d, params, sizeof(params));
     int len = snprintf(buf, sizeof(buf), "id=%s type=%s power=%s day=%d time=%s %s",
                        d->id, dev_type_name(d->type), d->power ? "ON" : "OFF", sim_day(), hm, params);
 
@@ -466,7 +233,7 @@ static void send_info(Device *d, int fd){
             snprintf(buf + len, sizeof(buf) - len, " last_record=none");
         } else {
             long t = g_start_tod + d->last_record_at;
-            fmt_hm((int)(t % 1440), hm);
+            dev_fmt_hm((int)(t % 1440), hm);
             snprintf(buf + len, sizeof(buf) - len, " last_record=Ngay%ld-%s humidity=%.1f n=%.1f p=%.1f k=%.1f",
                      t / 1440 + 1, hm, d->last_reading.humidity, d->last_reading.n,
                      d->last_reading.p, d->last_reading.k);
@@ -531,7 +298,7 @@ static void cmd_set(Device *d, int fd, char **save, const Session *s){
             return;
         }
         *eq = '\0';
-        if (apply_param(&tmp, kv, eq + 1) < 0) {
+        if (dev_apply_param(&tmp, kv, eq + 1) < 0) {
             send_linef(fd, "%d Tham so khong hop le: %s=%s", RC_BAD_REQUEST, kv, eq + 1);
             return;
         }
@@ -546,7 +313,7 @@ static void cmd_set(Device *d, int fd, char **save, const Session *s){
         send_linef(fd, "%d Cu phap: SET <token> key=value ...", RC_BAD_REQUEST);
         return;
     }
-    if (check_params(&tmp) < 0) {
+    if (dev_check_params(&tmp) < 0) {
         send_linef(fd, "%d Hmin phai nho hon Hmax", RC_BAD_REQUEST);
         return;
     }
@@ -574,7 +341,7 @@ static void cmd_run(Device *d, int fd, const char *arg, const Session *s){
         break;
     case DEV_PUMP:
         x = d->water_vol;
-        if (arg && parse_num(arg, &x, 0.1, 1000) < 0) {
+        if (arg && dev_parse_num(arg, &x, 0.1, 1000) < 0) {
             send_linef(fd, "%d So lit khong hop le (0.1 - 1000)", RC_BAD_REQUEST);
             return;
         }
@@ -583,7 +350,7 @@ static void cmd_run(Device *d, int fd, const char *arg, const Session *s){
         break;
     case DEV_FERTILIZER:
         x = d->fert_vol;
-        if (arg && parse_num(arg, &x, 0.1, 1000) < 0) {
+        if (arg && dev_parse_num(arg, &x, 0.1, 1000) < 0) {
             send_linef(fd, "%d So lit khong hop le (0.1 - 1000)", RC_BAD_REQUEST);
             return;
         }
@@ -592,7 +359,7 @@ static void cmd_run(Device *d, int fd, const char *arg, const Session *s){
                    d->conc * x, g_env.n, g_env.p, g_env.k);
         break;
     case DEV_LIGHT:
-        if (arg == NULL || parse_num(arg, &x, 0, 1440) < 0) {
+        if (arg == NULL || dev_parse_num(arg, &x, 0, 1440) < 0) {
             send_linef(fd, "%d Cu phap: RUN <token> <so phut> (0 = huy bat thu cong)", RC_BAD_REQUEST);
             return;
         }
@@ -682,7 +449,7 @@ int dev_handle_command(Device *d, int fd, char *line, const char *peer){
     } else if (strcasecmp(cmd, "SET") == 0) {
         cmd_set(d, fd, &save, s);
     } else if (strcasecmp(cmd, "RESET") == 0) {
-        set_default_params(d);
+        dev_set_default_params(d);
         d->next_record = g_sim_min + d->interval;
         dev_save_state(d);
         dev_log(d, "App %s khoi tao lai thong so mac dinh", s->app_id);
