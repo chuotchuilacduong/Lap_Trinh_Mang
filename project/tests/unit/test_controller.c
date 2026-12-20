@@ -7,6 +7,7 @@
  * - Server gia (TCP/UDP) dung de tao cac phan hoi bat thuong: sai dinh dang, mat ket noi...
  */
 #include "test.h"
+#include "net.h"
 
 #define main controller_main
 #include "../../controller/controller.c"

@@ -10,7 +10,7 @@ all: $(BIN)/garden_sim $(BIN)/controller
 $(BIN)/garden_sim: device/garden_sim.c device/device.c common/net.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -Idevice -o $@ $(filter %.c,$^) $(LDLIBS)
 
-$(BIN)/controller: controller/controller.c controller/garden_store.c common/net.c $(HEADERS) | $(BIN)
+$(BIN)/controller: controller/controller.c controller/device_menu.c controller/garden_menu.c controller/garden_store.c common/net.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -Icontroller -o $@ $(filter %.c,$^)
 
 # Kiem thu tich hop bang Python: chay binary that qua stdin/stdout
@@ -37,7 +37,7 @@ $(COV)/test_store: $(COV)/test_store.o $(COV)/garden_store.o
 $(COV)/test_garden_store: $(COV)/test_garden_store.o $(COV)/garden_store.o
 $(COV)/test_device: $(COV)/test_device.o $(COV)/device.o $(COV)/net.o
 $(COV)/test_sim: $(COV)/test_sim.o $(COV)/device.o $(COV)/net.o
-$(COV)/test_controller: $(COV)/test_controller.o $(COV)/garden_store.o $(COV)/net.o
+$(COV)/test_controller: $(COV)/test_controller.o $(COV)/device_menu.o $(COV)/garden_menu.o $(COV)/garden_store.o $(COV)/net.o
 # Ban garden_sim co do do phu, duoc test_controller chay lam thiet bi that
 $(COV)/garden_sim: $(COV)/garden_sim.o $(COV)/device.o $(COV)/net.o
 
