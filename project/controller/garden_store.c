@@ -4,6 +4,7 @@
  *   D|<ten vuon>|<id>|<loai>|<ip>|<port>|<token hoac ->
  */
 #include "garden_store.h"
+#include "atomic_file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +43,7 @@ int store_load(const char *path){
         fclose(f);
         return -1;
     }
-    loaded_exists = version_known = 1;
+    loaded_exists = 1;
 
     char line[512];
     while (fgets(line, sizeof(line), f)) {
@@ -58,39 +59,27 @@ int store_load(const char *path){
             if (d && strcmp(fields[6], "-") != 0) snprintf(d->token, sizeof(d->token), "%s", fields[6]);
         }
     }
-    fclose(f);
-    return 0;
-}
-
-static int store_write(void){
-    char temporary[sizeof(store_path) + 16];
-    snprintf(temporary, sizeof(temporary), "%s.tmp.XXXXXX", store_path);
-    int fd = mkstemp(temporary);
-    if (fd < 0) return -1;
-    FILE *f = fdopen(fd, "w");
-    if (f == NULL) {
+    if (ferror(f)) {
         int saved = errno;
-        close(fd);
-        unlink(temporary);
+        fclose(f);
         errno = saved;
         return -1;
     }
+    if (fclose(f) != 0) return -1;
+    version_known = 1;
+    return 0;
+}
+
+static int store_write(FILE *f, const void *unused){
+    (void)unused;
     for (int i = 0; i < g_ngardens; i++)
-        fprintf(f, "G|%s|%s\n", g_gardens[i].name, g_gardens[i].location);
+        if (fprintf(f, "G|%s|%s\n", g_gardens[i].name, g_gardens[i].location) < 0) return -1;
     for (int i = 0; i < g_ndevices; i++) {
         CDevice *d = &g_devices[i];
-        fprintf(f, "D|%s|%s|%s|%s|%d|%s\n", d->garden, d->id, d->type, d->ip, d->port,
-                d->token[0] ? d->token : "-");
+        if (fprintf(f, "D|%s|%s|%s|%s|%d|%s\n", d->garden, d->id, d->type, d->ip, d->port,
+                    d->token[0] ? d->token : "-") < 0) return -1;
     }
-    int failed = ferror(f);
-    if (fflush(f) != 0) failed = 1;
-    if (!failed && fsync(fd) != 0) failed = 1;
-    if (fclose(f) != 0) failed = 1;
-    if (!failed && rename(temporary, store_path) == 0) return 0;
-    int saved = errno;
-    unlink(temporary);
-    errno = saved;
-    return -1;
+    return 0;
 }
 
 int store_save(void){
@@ -115,7 +104,7 @@ int store_save(void){
             errno = ESTALE;
             goto done;
         }
-        result = store_write();
+        result = atomic_write_file(store_path, store_write, NULL);
         if (result == 0) {
             version_known = stat(store_path, &loaded_version) == 0;
             loaded_exists = 1;

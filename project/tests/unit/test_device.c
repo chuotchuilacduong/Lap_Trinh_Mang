@@ -45,6 +45,7 @@ static void login(Device *d, const char *app, char *token){
 static void make(Device *d, DevType t, const char *id){
     reset_world();
     dev_init(d, t, id, "pw", 9000);
+    dev_open_log(d);
 }
 
 static int log_has(Device *d, const char *text){

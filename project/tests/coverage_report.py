@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 SOURCES = [
+    "common/atomic_file.c",
     "common/net.c",
     "device/device.c",
     "device/garden_sim.c",

@@ -230,7 +230,7 @@ static void test_eof_exits_program(void){
 static void test_app_id(void){
     char first[32];
     unlink("cdata/app_id");
-    load_app_id();
+    CHECK_INT(load_app_id(), 0);
     CHECK(strncmp(g_app_id, "APP-", 4) == 0);
     CHECK_INT(strlen(g_app_id), 12);
     strcpy(first, g_app_id);
@@ -238,15 +238,39 @@ static void test_app_id(void){
     CHECK_HAS(out, first);
 
     g_app_id[0] = '\0';
-    load_app_id();                           // lan sau doc lai dung ID cu
+    CHECK_INT(load_app_id(), 0);             // lan sau doc lai dung ID cu
     CHECK_STR(g_app_id, first);
 
     strcpy(g_data_dir, "khong_co_thu_muc");
-    load_app_id();                           // khong luu duoc nhung van co ID
-    CHECK(strncmp(g_app_id, "APP-", 4) == 0);
+    CHECK_INT(load_app_id(), -1);
     strcpy(g_data_dir, "cdata");
-    load_app_id();
+    CHECK_INT(load_app_id(), 0);
     CHECK_STR(g_app_id, first);
+}
+
+static void test_app_id_shared_directory(void){
+    CHECK_INT(mkdir("shared-app", 0700), 0);
+    strcpy(g_data_dir, "shared-app");
+    int result[2];
+    CHECK_INT(pipe(result), 0);
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (child == 0) {
+        close(result[0]);
+        if (load_app_id() < 0 || write(result[1], g_app_id, sizeof(g_app_id)) != sizeof(g_app_id)) _exit(1);
+        _exit(0);
+    }
+    close(result[1]);
+    CHECK_INT(load_app_id(), 0);
+    char other[sizeof(g_app_id)];
+    CHECK_INT(read(result[0], other, sizeof(other)), sizeof(other));
+    CHECK_STR(other, g_app_id);
+    close(result[0]);
+    int status = 0;
+    CHECK_INT(waitpid(child, &status, 0), child);
+    CHECK_INT(status, 0);
+    strcpy(g_data_dir, "cdata");
+    CHECK_INT(load_app_id(), 0);
 }
 
 static void test_scan(void){
@@ -727,6 +751,7 @@ int main(int argc, char *argv[]){
     RUN_TEST(test_input_helpers);
     RUN_TEST(test_eof_exits_program);
     RUN_TEST(test_app_id);
+    RUN_TEST(test_app_id_shared_directory);
     RUN_TEST(test_scan);
     RUN_TEST(test_choose_device);
     RUN_TEST(test_connect);

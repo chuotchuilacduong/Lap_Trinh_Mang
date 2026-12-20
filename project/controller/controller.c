@@ -17,6 +17,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -24,6 +25,7 @@
 #include "protocol.h"
 #include "controller_ui.h"
 #include "device_menu.h"
+#include "atomic_file.h"
 
 #define SCAN_TIMEOUT_MS 2000
 
@@ -255,15 +257,30 @@ static void menu_scan(void){
 
 /* ===================== Khoi dong ===================== */
 
-static void load_app_id(void){
-    char path[256];
+static int write_app_id(FILE *f, const void *app){
+    return fprintf(f, "%s\n", (const char *)app) < 0 ? -1 : 0;
+}
+
+static int load_app_id(void){
+    char path[256], lock_path[256];
     snprintf(path, sizeof(path), "%s/app_id", g_data_dir);
+    snprintf(lock_path, sizeof(lock_path), "%s/app_id.lock", g_data_dir);
+    int lock = open(lock_path, O_CREAT | O_RDWR, 0600);
+    if (lock < 0) return -1;
+    int result = -1;
+    if (flock(lock, LOCK_EX) < 0) goto done;
     FILE *f = fopen(path, "r");
-    if (f && fscanf(f, "%31s", g_app_id) == 1) {
-        fclose(f);
-        return;
+    if (f) {
+        int read_id = fscanf(f, "%31s", g_app_id);
+        int read_error = ferror(f);
+        if (fclose(f) < 0 || read_error) goto done;
+        if (read_id == 1) {
+            result = 0;
+            goto done;
+        }
+    } else if (errno != ENOENT) {
+        goto done;
     }
-    if (f) fclose(f);
 
     // Lan dau cai dat: sinh App ID ngau nhien
     unsigned char raw[4];
@@ -273,11 +290,12 @@ static void load_app_id(void){
     if (fd >= 0) close(fd);
     snprintf(g_app_id, sizeof(g_app_id), "APP-%02X%02X%02X%02X", raw[0], raw[1], raw[2], raw[3]);
 
-    f = fopen(path, "w");
-    if (f) {
-        fprintf(f, "%s\n", g_app_id);
-        fclose(f);
-    }
+    result = atomic_write_file(path, write_app_id, g_app_id);
+done:;
+    int saved = errno;
+    close(lock);
+    errno = saved;
+    return result;
 }
 
 int main(int argc, char *argv[]){
@@ -291,12 +309,17 @@ int main(int argc, char *argv[]){
         }
     }
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
-    mkdir(g_data_dir, 0755);
-    load_app_id();
+    if ((mkdir(g_data_dir, 0755) < 0 && errno != EEXIST) || load_app_id() < 0) {
+        perror("Khong khoi tao duoc App ID");
+        return 1;
+    }
 
     char path[256];
     snprintf(path, sizeof(path), "%s/gardens.txt", g_data_dir);
-    store_load(path);
+    if (store_load(path) < 0 && errno != ENOENT) {
+        perror("Khong doc duoc danh sach vuon");
+        return 1;
+    }
 
     while (1) {
         printf("\n===== DIEU KHIEN VUON CAY TU DONG  (App ID: %s) =====\n"

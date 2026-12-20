@@ -107,6 +107,20 @@ static void test_main_errors(void){
     reset_sim();
     CHECK_INT(sim_main(2, a4), 1);
     close(lfd);
+
+    write_file("locked.conf", "scan_port 19714\nsensor E3 pw 17713\n");
+    reset_sim();
+    Device same_id = { .id = "E3" };
+    int owner = lock_device(&same_id);
+    CHECK(owner >= 0);
+    char *a5[] = { "sim", "locked.conf" };
+    CHECK_INT(sim_main(2, a5), 1);
+    CHECK(access("state/E3.state", F_OK) < 0);
+    CHECK(access("logs/E3.log", F_OK) < 0);
+    close(owner);
+    owner = lock_device(&same_id);
+    CHECK(owner >= 0);
+    close(owner);
 }
 
 typedef struct {

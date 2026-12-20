@@ -69,6 +69,7 @@ const char *dev_type_name(DevType t);
 int dev_type_parse(const char *s);
 
 void dev_init(Device *d, DevType type, const char *id, const char *password, int port);
+void dev_open_log(Device *d);
 int dev_load_state(Device *d);
 void dev_save_state(Device *d);
 void dev_log(Device *d, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

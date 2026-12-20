@@ -242,7 +242,9 @@ void dev_init(Device *d, DevType type, const char *id, const char *password, int
     d->last_auto = -AUTO_COOLDOWN;
     set_default_params(d);
     d->next_record = d->interval;
+}
 
+void dev_open_log(Device *d){
     char path[128];
     log_path(d, path, sizeof(path));
     d->logf = fopen(path, "a");

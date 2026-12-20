@@ -11,10 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <time.h>
 #include <poll.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/socket.h>
@@ -67,6 +69,12 @@ static int load_config(const char *path){
         if (t < 0 || n_devices >= MAX_DEVICES) {
             fprintf(stderr, "Loai thiet bi khong hop le hoac qua nhieu thiet bi: %s\n", type);
             continue;
+        }
+        if (strspn(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") != strlen(id) ||
+            strcmp(id, ".") == 0 || strcmp(id, "..") == 0 || port < 1 || port > 65535) {
+            fprintf(stderr, "ID hoac cong TCP khong hop le: %s %d\n", id, port);
+            fclose(f);
+            return -1;
         }
         for (int i = 0; i < n_devices; i++) {
             if (strcmp(devices[i].id, id) == 0) {
@@ -173,13 +181,28 @@ static long elapsed_ms(const struct timespec *start){
     return (now.tv_sec - start->tv_sec) * 1000L + (now.tv_nsec - start->tv_nsec) / 1000000L;
 }
 
+static int lock_device(const Device *d){
+    char path[128];
+    snprintf(path, sizeof(path), "state/%s.lock", d->id);
+    int fd = open(path, O_CREAT | O_RDWR, 0600);
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return -1;
+}
+
 int main(int argc, char *argv[]){
     if (argc < 2) {
         fprintf(stderr, "Cach dung: %s <file_cau_hinh> [-s phut_mo_phong_moi_giay] [-p cong_quet]\n", argv[0]);
         return 1;
     }
-    mkdir("state", 0755);
-    mkdir("logs", 0755);
+    if ((mkdir("state", 0755) < 0 && errno != EEXIST) ||
+        (mkdir("logs", 0755) < 0 && errno != EEXIST)) {
+        perror("Khong tao duoc thu muc trang thai/log");
+        return 1;
+    }
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
 
     time_t now = time(NULL);
@@ -208,15 +231,29 @@ int main(int argc, char *argv[]){
         perror("Khong mo duoc cong quet UDP");
         return 1;
     }
+    int locks[MAX_DEVICES], acquired = 0;
+    int result = 1;
+    for (int i = 0; i < n_devices; i++) {
+        locks[i] = lock_device(&devices[i]);
+        if (locks[i] < 0) {
+            fprintf(stderr, "Khong khoa duoc trang thai %s: %s\n", devices[i].id, strerror(errno));
+            goto cleanup;
+        }
+        acquired++;
+    }
+    for (int i = 0; i < n_devices; i++) {
+        Device *d = &devices[i];
+        d->listen_fd = tcp_listen(d->port);
+        if (d->listen_fd < 0) {
+            fprintf(stderr, "Khong mo duoc cong TCP %d cho thiet bi %s\n", d->port, d->id);
+            goto cleanup;
+        }
+    }
     for (int i = 0; i < n_devices; i++) {
         Device *d = &devices[i];
         // Khoi tao thong so: lay tu file trang thai neu da co, nguoc lai dung mac dinh
         if (dev_load_state(d) < 0) dev_save_state(d);
-        d->listen_fd = tcp_listen(d->port);
-        if (d->listen_fd < 0) {
-            fprintf(stderr, "Khong mo duoc cong TCP %d cho thiet bi %s\n", d->port, d->id);
-            return 1;
-        }
+        dev_open_log(d);
         printf("Thiet bi %-10s loai %-10s cong TCP %d (%s)\n",
                d->id, dev_type_name(d->type), d->port, d->power ? "BAT" : "TAT");
         dev_log(d, "Khoi dong thiet bi");
@@ -229,6 +266,7 @@ int main(int argc, char *argv[]){
 
     struct pollfd pfds[1 + MAX_DEVICES + MAX_CONNS];
     int owner[1 + MAX_DEVICES + MAX_CONNS];   // vi tri trong conns[] cua tung pollfd ket noi
+    result = 0;
 
     while (running) {
         int nfds = 0;
@@ -249,6 +287,7 @@ int main(int argc, char *argv[]){
         int ready = poll(pfds, nfds, 200);
         if (ready < 0 && errno != EINTR) {
             perror("poll");
+            result = 1;
             break;
         }
 
@@ -274,9 +313,13 @@ int main(int argc, char *argv[]){
     for (int i = 0; i < n_devices; i++) {
         dev_log(&devices[i], "Tat chuong trinh mo phong");
         dev_save_state(&devices[i]);
-        close(devices[i].listen_fd);
+    }
+cleanup:
+    for (int i = 0; i < n_devices; i++) {
+        if (devices[i].listen_fd >= 0) close(devices[i].listen_fd);
         if (devices[i].logf) fclose(devices[i].logf);
     }
+    while (acquired > 0) close(locks[--acquired]);
     close(udp);
-    return 0;
+    return result;
 }
