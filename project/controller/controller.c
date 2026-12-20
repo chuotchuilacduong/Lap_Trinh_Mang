@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -55,6 +56,16 @@ static int read_line(const char *prompt, char *buf, size_t sz){
         printf("\n");
         exit(0);
     }
+    if (strpbrk(buf, "\r\n") == NULL) {
+        int next = getchar();
+        if (next == '\r') next = getchar();
+        if (next != '\n' && next != EOF) {
+            while (next != '\n' && next != EOF) next = getchar();
+            buf[0] = '\0';
+            printf("Du lieu nhap qua dai, hay thu lai.\n");
+            return -1;
+        }
+    }
     buf[strcspn(buf, "\r\n")] = '\0';
     // bo khoang trang dau/cuoi
     char *p = buf + strspn(buf, " \t");
@@ -67,9 +78,11 @@ static int read_line(const char *prompt, char *buf, size_t sz){
 /* Tra ve def neu bo trong, -1 neu khong phai so */
 static int read_int(const char *prompt, int def){
     char buf[64], *end;
-    if (read_line(prompt, buf, sizeof(buf)) == 0) return def;
+    int n = read_line(prompt, buf, sizeof(buf));
+    if (n <= 0) return n == 0 ? def : -1;
+    errno = 0;
     long v = strtol(buf, &end, 10);
-    return *end == '\0' ? (int)v : -1;
+    return *end == '\0' && errno != ERANGE && v >= INT_MIN && v <= INT_MAX ? (int)v : -1;
 }
 
 static void read_password(const char *prompt, char *buf, size_t sz){
@@ -323,7 +336,7 @@ static Garden *create_garden(void){
         printf("Ten vuon khong hop le\n");
         return NULL;
     }
-    read_line("Vi tri / mo ta: ", loc, sizeof(loc));
+    if (read_line("Vi tri / mo ta: ", loc, sizeof(loc)) < 0) return NULL;
     if (strchr(loc, '|')) {
         printf("Mo ta khong duoc chua ky tu '|'\n");
         return NULL;
@@ -533,8 +546,8 @@ static void edit_garden(void){
     if (g == NULL) return;
     char name[MAX_LINE], location[MAX_LINE];
     printf("Vuon %s, vi tri: %s\nNhap gia tri moi, bo trong de giu nguyen.\n", g->name, g->location);
-    read_line("Ten vuon moi (toi da 31 byte, khong dau cach): ", name, sizeof(name));
-    read_line("Vi tri / mo ta moi (toi da 63 byte): ", location, sizeof(location));
+    if (read_line("Ten vuon moi (toi da 31 byte, khong dau cach): ", name, sizeof(name)) < 0 ||
+        read_line("Vi tri / mo ta moi (toi da 63 byte): ", location, sizeof(location)) < 0) return;
     if (store_update_garden(g->name, name[0] ? name : g->name,
                             location[0] ? location : g->location) < 0) {
         printf("Khong the sua: ten trung, qua dai hoac chua ky tu khong hop le (dau cach trong ten, |, CR/LF).\n");
@@ -799,7 +812,7 @@ static void menu_set_params(void){
         if (strcmp(PARAMS[i].type, d->type) != 0) continue;
         snprintf(prompt, sizeof(prompt), "  %s (%s) [%s]: ", label_of(d->type, PARAMS[i].key),
                  PARAMS[i].hint, kv_get(kv, n, PARAMS[i].key));
-        if (read_line(prompt, val, sizeof(val)) == 0) continue;
+        if (read_line(prompt, val, sizeof(val)) <= 0) continue;
         if (strpbrk(val, " \t")) {
             printf("  Gia tri khong duoc chua dau cach, bo qua\n");
             continue;
@@ -823,11 +836,11 @@ static void menu_direct_control(void){
     if (strcmp(d->type, TYPE_SENSOR) == 0) {
         printf("Yeu cau cam bien do ngay.\n");
     } else if (strcmp(d->type, TYPE_PUMP) == 0) {
-        read_line("So lit nuoc can tuoi (Enter = luong mac dinh V): ", arg, sizeof(arg));
+        if (read_line("So lit nuoc can tuoi (Enter = luong mac dinh V): ", arg, sizeof(arg)) < 0) return;
     } else if (strcmp(d->type, TYPE_FERTILIZER) == 0) {
-        read_line("So lit dung dich can bon (Enter = luong mac dinh V): ", arg, sizeof(arg));
+        if (read_line("So lit dung dich can bon (Enter = luong mac dinh V): ", arg, sizeof(arg)) < 0) return;
     } else if (strcmp(d->type, TYPE_LIGHT) == 0) {
-        if (read_line("Bat den trong bao nhieu phut (0 = huy bat thu cong): ", arg, sizeof(arg)) == 0) return;
+        if (read_line("Bat den trong bao nhieu phut (0 = huy bat thu cong): ", arg, sizeof(arg)) <= 0) return;
     }
     if (strpbrk(arg, " \t")) {
         printf("Gia tri khong hop le\n");

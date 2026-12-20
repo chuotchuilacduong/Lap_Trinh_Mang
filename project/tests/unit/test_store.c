@@ -112,6 +112,17 @@ static void test_save_fails_on_bad_path(void){
     CHECK_INT(store_save(), -1);
 }
 
+static void test_refresh_device_address(void){
+    reset();
+    CDevice *d = store_add_device("A", "P1", "PUMP", "127.0.0.1", 7001);
+    CHECK(d != NULL);
+    CHECK(store_add_device(d->garden, d->id, d->type, "127.0.0.2", 7002) == d);
+    CHECK_STR(d->garden, "A");
+    CHECK_STR(d->type, "PUMP");
+    CHECK_STR(d->ip, "127.0.0.2");
+    CHECK_INT(d->port, 7002);
+}
+
 static void test_save_replaces_file_atomically(void){
     write_file("atomic.txt", "G|Old|old\n");
     CHECK_INT(store_load("atomic.txt"), 0);
@@ -161,6 +172,7 @@ int main(void){
     RUN_TEST(test_save_and_load_roundtrip);
     RUN_TEST(test_load_ignores_malformed_lines);
     RUN_TEST(test_save_fails_on_bad_path);
+    RUN_TEST(test_refresh_device_address);
     RUN_TEST(test_save_replaces_file_atomically);
     RUN_TEST(test_save_rejects_stale_controller);
     return TEST_SUMMARY("test_store");

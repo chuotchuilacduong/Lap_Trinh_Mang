@@ -191,9 +191,9 @@ CDevice *store_add_device(const char *garden, const char *id, const char *type, 
         memset(d, 0, sizeof(*d));
         snprintf(d->id, sizeof(d->id), "%s", id);
     }
-    snprintf(d->garden, sizeof(d->garden), "%s", garden);
-    snprintf(d->type, sizeof(d->type), "%s", type);
-    snprintf(d->ip, sizeof(d->ip), "%s", ip);
+    if (garden != d->garden) snprintf(d->garden, sizeof(d->garden), "%s", garden);
+    if (type != d->type) snprintf(d->type, sizeof(d->type), "%s", type);
+    if (ip != d->ip) snprintf(d->ip, sizeof(d->ip), "%s", ip);
     d->port = port;
     return d;
 }

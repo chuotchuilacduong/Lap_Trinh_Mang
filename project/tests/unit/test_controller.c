@@ -196,6 +196,10 @@ static void test_input_helpers(void){
     CHECK_INT(ret_int, 7);                       // bo trong -> mac dinh
     run_input("abc\n", w_read_int);
     CHECK_INT(ret_int, -1);
+    run_input("999999999999999999999\n", w_read_int);
+    CHECK_INT(ret_int, -1);
+    run_input("123456789012345678901234567890123456789012345678901234567890123456789\n", w_read_int);
+    CHECK_INT(ret_int, -1);
     run_input(" 42 \n", w_read_int);
     CHECK_INT(ret_int, 42);
     run_input("bimat\n", w_read_password);
