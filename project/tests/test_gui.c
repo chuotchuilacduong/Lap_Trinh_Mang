@@ -96,6 +96,14 @@ int main(int argc, char **argv){
     ui_rebuild();
     for (int i = 0; i < n; i++) check_device(i);
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(ui.connections)), ==, "4/4 trực tuyến");
+    gtk_entry_set_text(GTK_ENTRY(ui.search), "bón phân");
+    g_assert_cmpstr(app.device, ==, "TEST-fertilizer");
+    gtk_entry_set_text(GTK_ENTRY(ui.search), "missing");
+    g_assert_null(current());
+    gtk_entry_set_text(GTK_ENTRY(ui.search), "test-PUMP");
+    g_assert_cmpstr(app.device, ==, "TEST-pump");
+    gtk_entry_set_text(GTK_ENTRY(ui.search), "");
+    g_assert_cmpstr(app.device, ==, "TEST-pump");
     g_print("GTK: OK\n");
     return 0;
 }

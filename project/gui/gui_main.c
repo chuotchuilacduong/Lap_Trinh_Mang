@@ -45,7 +45,7 @@ static struct {
     GtkWidget *title, *location, *clock;
     GtkWidget *power_on, *power_off;
     GtkWidget *values[G_N_ELEMENTS(METRICS)], *notes[G_N_ELEMENTS(METRICS)];
-    GtkWidget *devices, *connections;
+    GtkWidget *devices, *connections, *search, *placeholder;
     DeviceRow rows[MAX_CDEVICES];
     int n_rows;
     GtkWidget *status;
@@ -290,6 +290,40 @@ static void rebuild_gardens(void){
     gtk_widget_show_all(ui.gardens);
 }
 
+static gboolean matches_device(GtkListBoxRow *row, gpointer data){
+    (void)data;
+    const char *query = gtk_entry_get_text(GTK_ENTRY(ui.search));
+    if (!*query) return TRUE;
+    GtkWidget *child = gtk_bin_get_child(GTK_BIN(row));
+    const char *terms = g_object_get_data(G_OBJECT(child), "terms");
+    char *folded = g_utf8_casefold(query, -1);
+    gboolean match = strstr(terms, g_strstrip(folded)) != NULL;
+    g_free(folded);
+    return match;
+}
+
+static void filter_devices(void){
+    GtkListBox *list = GTK_LIST_BOX(ui.devices);
+    gtk_label_set_text(GTK_LABEL(ui.placeholder), ui.n_rows
+        ? "Không tìm thấy thiết bị phù hợp."
+        : "Vườn chưa có thiết bị. Bấm \"Quét thiết bị\" để thêm.");
+    gtk_list_box_invalidate_filter(list);
+    GtkListBoxRow *selected = gtk_list_box_get_selected_row(list);
+    if (selected && gtk_widget_get_child_visible(GTK_WIDGET(selected))) return;
+
+    GtkListBoxRow *first = NULL;
+    for (int i = 0; i < ui.n_rows; i++) {
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(list, i);
+        if (gtk_widget_get_child_visible(GTK_WIDGET(row))) {
+            first = row;
+            break;
+        }
+    }
+    gtk_list_box_select_row(list, first);
+    g_strlcpy(app.device, first ? ui.rows[gtk_list_box_row_get_index(first)].id : "", sizeof(app.device));
+    if (!ui.updating) detail_rebuild();
+}
+
 static void rebuild_devices(void){
     clear_list(ui.devices);
     ui.n_rows = 0;
@@ -300,12 +334,17 @@ static void rebuild_devices(void){
         if (strcmp(d->garden, app.garden) != 0) continue;
         if (!app.device[0]) g_strlcpy(app.device, d->id, sizeof(app.device));
         int k = ui.n_rows++;
-        gtk_list_box_insert(GTK_LIST_BOX(ui.devices), build_device_row(d, &ui.rows[k]), -1);
+        GtkWidget *child = build_device_row(d, &ui.rows[k]);
+        char *terms = g_strdup_printf("%s %s %s %s", d->id, type_name(d->type), d->type, d->ip);
+        g_object_set_data_full(G_OBJECT(child), "terms", g_utf8_casefold(terms, -1), g_free);
+        g_free(terms);
+        gtk_list_box_insert(GTK_LIST_BOX(ui.devices), child, -1);
         if (strcmp(d->id, app.device) == 0)
             gtk_list_box_select_row(GTK_LIST_BOX(ui.devices),
                                     gtk_list_box_get_row_at_index(GTK_LIST_BOX(ui.devices), k));
     }
     gtk_widget_show_all(ui.devices);
+    filter_devices();
 }
 
 void ui_refresh(void){
@@ -370,6 +409,7 @@ static void on_garden_selected(GtkListBox *list, GtkListBoxRow *row, gpointer da
     (void)list;
     (void)data;
     if (ui.updating || row == NULL) return;
+    gtk_entry_set_text(GTK_ENTRY(ui.search), "");
     g_strlcpy(app.garden, g_gardens[gtk_list_box_row_get_index(row)].name, sizeof(app.garden));
     show_garden();      // khong goi ui_rebuild: hang dang duoc bam se bi huy giua chung
     poll_garden();
@@ -481,17 +521,23 @@ static GtkWidget *build_garden_page(void){
     gtk_box_pack_start(GTK_BOX(toolbar), make_label("Thiết bị", "heading"), FALSE, FALSE, 0);
     ui.connections = make_label("", "dim-label");
     gtk_box_pack_start(GTK_BOX(toolbar), ui.connections, FALSE, FALSE, 0);
+    ui.search = gtk_search_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ui.search), "Tìm ID, loại hoặc IP");
+    gtk_entry_set_width_chars(GTK_ENTRY(ui.search), 16);
+    gtk_box_pack_end(GTK_BOX(toolbar), ui.search, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), toolbar, FALSE, FALSE, 0);
 
     ui.devices = gtk_list_box_new();
     add_class(ui.devices, "devices");
     g_signal_connect(ui.devices, "row-selected", G_CALLBACK(on_device_selected), NULL);
-    GtkWidget *none = make_label("Vườn chưa có thiết bị. Bấm \"Quét thiết bị\" để thêm.", "dim-label");
-    gtk_label_set_xalign(GTK_LABEL(none), 0.5);
-    gtk_widget_set_margin_top(none, 40);
-    gtk_widget_set_margin_bottom(none, 40);
-    gtk_widget_show(none);
-    gtk_list_box_set_placeholder(GTK_LIST_BOX(ui.devices), none);
+    ui.placeholder = make_label("", "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(ui.placeholder), 0.5);
+    gtk_widget_set_margin_top(ui.placeholder, 40);
+    gtk_widget_set_margin_bottom(ui.placeholder, 40);
+    gtk_widget_show(ui.placeholder);
+    gtk_list_box_set_placeholder(GTK_LIST_BOX(ui.devices), ui.placeholder);
+    gtk_list_box_set_filter_func(GTK_LIST_BOX(ui.devices), matches_device, NULL, NULL);
+    g_signal_connect_swapped(ui.search, "changed", G_CALLBACK(filter_devices), NULL);
     GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(sw), ui.devices);
