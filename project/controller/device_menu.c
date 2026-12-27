@@ -1,48 +1,20 @@
 #include "device_menu.h"
 #include "controller_ui.h"
-#include "net.h"
 #include "protocol.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-
-#define REPLY_TIMEOUT_MS 5000
 
 /* ===================== Giao tiep voi thiet bi ===================== */
 
-typedef struct {
-    int fd;
-    StreamBuf sb;
-} Link;
-
 static int link_open(CDevice *d, Link *l){
-    l->fd = tcp_connect(d->ip, d->port, 3000);
-    if (l->fd < 0) {
+    if (link_connect(l, d->ip, d->port) < 0) {
         printf("Khong ket noi duoc toi thiet bi %s (%s:%d)\n", d->id, d->ip, d->port);
         return -1;
     }
-    sb_init(&l->sb);
     return 0;
-}
-
-static void link_close(Link *l){
-    send_linef(l->fd, "QUIT");
-    close(l->fd);
-}
-
-/* Gui 1 lenh, doc dong trang thai. Tra ve ma phan hoi, msg = phan noi dung sau ma */
-static int link_request(Link *l, char *msg, size_t sz, const char *cmd){
-    char line[MAX_LINE];
-    if (send_linef(l->fd, "%s", cmd) < 0 || recv_line(l->fd, &l->sb, line, sizeof(line), REPLY_TIMEOUT_MS) != 1) {
-        snprintf(msg, sz, "Mat ket noi hoac thiet bi khong phan hoi");
-        return -1;
-    }
-    char *sp = strchr(line, ' ');
-    snprintf(msg, sz, "%s", sp ? sp + 1 : "");
-    return atoi(line);
 }
 
 static void handle_unauthorized(CDevice *d){
@@ -76,27 +48,7 @@ void print_result(int code, const char *msg){
     else if (code != RC_UNAUTHORIZED) printf("That bai (%d): %s\n", code, msg);
 }
 
-/* ===================== Phan tich INFO ===================== */
-
-int parse_kv(char *s, KV *kv, int max){
-    int n = 0;
-    char *save;
-    for (char *tok = strtok_r(s, " ", &save); tok && n < max; tok = strtok_r(NULL, " ", &save)) {
-        char *eq = strchr(tok, '=');
-        if (eq == NULL) continue;
-        *eq = '\0';
-        snprintf(kv[n].key, sizeof(kv[n].key), "%s", tok);
-        snprintf(kv[n].val, sizeof(kv[n].val), "%s", eq + 1);
-        n++;
-    }
-    return n;
-}
-
-const char *kv_get(const KV *kv, int n, const char *key){
-    for (int i = 0; i < n; i++)
-        if (strcmp(kv[i].key, key) == 0) return kv[i].val;
-    return "?";
-}
+/* ===================== Ten hien thi ===================== */
 
 /* Ten hien thi cua cac khoa; type = NULL ap dung cho moi loai */
 static const struct {
@@ -322,7 +274,7 @@ void menu_log(void){
         printf("\n--- %d dong log gan nhat cua %s ---\n", k, d->id);
         // Phan hoi nhieu dong: doc tiep dung k dong tu cung luong
         for (int i = 0; i < k; i++) {
-            if (recv_line(l.fd, &l.sb, line, sizeof(line), REPLY_TIMEOUT_MS) != 1) {
+            if (link_read_line(&l, line, sizeof(line)) != 1) {
                 printf("(mat ket noi khi dang doc log)\n");
                 break;
             }

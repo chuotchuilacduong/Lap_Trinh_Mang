@@ -1,9 +1,10 @@
 # Mô phỏng điều khiển hệ thống chăm sóc vườn cây tự động
 
-Hai chương trình C dùng socket POSIX, chạy trên Linux hoặc WSL:
+Các chương trình C dùng socket POSIX, chạy trên Linux hoặc WSL:
 
 - **`garden_sim`**: mô phỏng một vườn, gồm môi trường đất (độ ẩm, N, P, K) và các thiết bị: cảm biến, bơm tưới, bón phân NPK, đèn quang hợp. Mỗi thiết bị có ID, mật khẩu và cổng TCP riêng.
 - **`controller`**: ứng dụng điều khiển dạng menu. Mỗi bản cài có App ID ngẫu nhiên, dùng để quản lý vườn, quét, kết nối và điều khiển thiết bị.
+- **`controller_gui`**: ứng dụng điều khiển có giao diện đồ họa (GTK 3), cùng chức năng, giao thức và dữ liệu với `controller`.
 
 ### Bảo vệ dữ liệu khi chạy nhiều controller
 
@@ -52,7 +53,23 @@ make
   - `data/`: App ID, danh sách vườn và token.
 - **Khi chạy trên 2 máy** mà không quét thấy thiết bị (broadcast thường không qua được WSL2), dùng `-b <IP máy chạy garden_sim>`.
 
-**Demo nhanh:**
+### Giao diện đồ họa
+
+```bash
+sudo apt install libgtk-3-dev pkg-config   # chỉ cần cài một lần
+make gui
+./bin/controller_gui                       # cùng tùy chọn -b, -p, -d như controller
+```
+
+`make` không build phần này, nên `garden_sim` và `controller` vẫn build được khi máy không có GTK. Trên WSL cần WSLg (Windows 11) để hiện cửa sổ.
+
+1. Bấm **Quét thiết bị**, chọn thiết bị, nhập tên vườn rồi bấm **Thêm vào vườn**.
+2. Chọn thiết bị, nhập mật khẩu và bấm **Kết nối**.
+3. Dùng các tab **Thông tin**, **Điều khiển**, **Thông số**, **Nhật ký**; nút gạt ở mỗi dòng để bật/tắt; nút menu để đổi mật khẩu, chuyển vườn hoặc xóa thiết bị.
+
+Số liệu tự cập nhật mỗi 2 giây. Lệnh mạng chạy ở luồng phụ (`GTask`) nên cửa sổ không bị treo khi thiết bị không phản hồi. Trước mỗi thay đổi, giao diện đọc lại `gardens.txt`, nên dùng chung thư mục `-d` với `controller` mà không ghi đè thay đổi của nhau.
+
+**Demo nhanh** (`controller` dòng lệnh)**:**
 1. **2. Quét thiết bị**, rồi thêm thiết bị vào vườn.
 2. **3. Kết nối thiết bị**, nhập mật khẩu `123456`.
 3. Thử các mục **6–9**: thiết lập thông số, điều khiển trực tiếp, xem thông tin, xem log.
@@ -135,10 +152,13 @@ make load-test         # test chịu tải
 | `sim_session.c` | 97,5% |
 | `garden_sim.c` | 93,4% |
 | `garden_store.c` | 93,8% |
-| `controller.c` | 93,3% |
+| `controller.c` | 92,8% |
 | `device_menu.c` | 100% |
 | `garden_menu.c` | 100% |
+| `device_client.c` | 96,0% |
 | **Tổng** | **96,6%** |
+
+`controller_gui` chưa có test tự động; phần dùng chung với `controller` (`device_client.c`, `garden_store.c`) nằm trong các test trên.
 
 **Chịu tải.** Đo trên WSL2 qua localhost, chạy `run_load_test.sh -c 500 -r 400 -k 950`:
 
@@ -162,7 +182,8 @@ make load-test         # test chịu tải
 ```
 common/      protocol.h, net.c/h, atomic_file.c/h
 device/      garden_sim.c, device.c/h, device_settings.c/h, sim_session.c/h
-controller/  controller.c, controller_ui.h, device_menu.c/h, garden_menu.c, garden_store.c/h
+controller/  controller.c, controller_ui.h, device_client.c/h, device_menu.c/h, garden_menu.c, garden_store.c/h
+gui/         gui_main.c, gui_task.c, gui_detail.c, gui_dialogs.c, gui.h
 config/      garden1.conf, garden2.conf
 tests/       unit/, load/, test_*.py, coverage_report.py
 ```

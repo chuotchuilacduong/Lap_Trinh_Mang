@@ -22,6 +22,7 @@ SOURCES = [
     "device/sim_session.c",
     "device/garden_sim.c",
     "controller/garden_store.c",
+    "controller/device_client.c",
     "controller/controller.c",
     "controller/device_menu.c",
     "controller/garden_menu.c",

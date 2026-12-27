@@ -11,23 +11,14 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
-#include <fcntl.h>
-#include <poll.h>
 #include <time.h>
 #include <termios.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <sys/file.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
 
 #include "protocol.h"
 #include "controller_ui.h"
 #include "device_menu.h"
-#include "atomic_file.h"
-
-#define SCAN_TIMEOUT_MS 2000
 
 static char g_app_id[32];
 static char g_data_dir[200] = "data";
@@ -161,61 +152,17 @@ int do_connect(CDevice *d){
 
 /* ===================== Quet thiet bi ===================== */
 
-typedef struct {
-    char id[32], type[16], ip[64], power[8];
-    int port;
-} Found;
-
 static void menu_scan(void){
-    int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    int s = scan_open(g_bcast, g_scan_port, g_app_id);
     if (s < 0) {
-        perror("socket");
-        return;
-    }
-    int opt = 1;
-    setsockopt(s, SOL_SOCKET, SO_BROADCAST, &opt, sizeof(opt));
-
-    struct sockaddr_in dst;
-    memset(&dst, 0, sizeof(dst));
-    dst.sin_family = AF_INET;
-    dst.sin_port = htons(g_scan_port);
-    inet_pton(AF_INET, g_bcast, &dst.sin_addr);
-
-    char msg[MAX_LINE];
-    int len = snprintf(msg, sizeof(msg), "SCAN %s\r\n", g_app_id);
-    if (sendto(s, msg, len, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0) {
         perror("Gui yeu cau quet that bai");
-        close(s);
         return;
     }
     printf("Dang quet thiet bi (%s:%d)...\n", g_bcast, g_scan_port);
+    fflush(stdout);
 
-    Found found[64];
-    int nf = 0;
-    struct timespec t0, t;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
-    while (1) {
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        int left = SCAN_TIMEOUT_MS - (int)((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
-        if (left <= 0) break;
-        struct pollfd pfd = { .fd = s, .events = POLLIN };
-        if (poll(&pfd, 1, left) <= 0) break;
-
-        struct sockaddr_in from;
-        socklen_t flen = sizeof(from);
-        ssize_t n = recvfrom(s, msg, sizeof(msg) - 1, 0, (struct sockaddr *)&from, &flen);
-        if (n <= 0) continue;
-        msg[n] = '\0';
-
-        Found f;
-        if (sscanf(msg, "DEVICE %31s %15s %d %7s", f.id, f.type, &f.port, f.power) != 4) continue;
-        inet_ntop(AF_INET, &from.sin_addr, f.ip, sizeof(f.ip));
-        int dup = 0;
-        for (int i = 0; i < nf; i++)
-            if (strcmp(found[i].id, f.id) == 0) dup = 1;
-        if (!dup && nf < 64) found[nf++] = f;
-    }
-    close(s);
+    Found found[MAX_FOUND];
+    int nf = scan_collect(s, found, MAX_FOUND, SCAN_TIMEOUT_MS);
 
     if (nf == 0) {
         printf("Khong tim thay thiet bi nao.\n");
@@ -257,45 +204,8 @@ static void menu_scan(void){
 
 /* ===================== Khoi dong ===================== */
 
-static int write_app_id(FILE *f, const void *app){
-    return fprintf(f, "%s\n", (const char *)app) < 0 ? -1 : 0;
-}
-
 static int load_app_id(void){
-    char path[256], lock_path[256];
-    snprintf(path, sizeof(path), "%s/app_id", g_data_dir);
-    snprintf(lock_path, sizeof(lock_path), "%s/app_id.lock", g_data_dir);
-    int lock = open(lock_path, O_CREAT | O_RDWR, 0600);
-    if (lock < 0) return -1;
-    int result = -1;
-    if (flock(lock, LOCK_EX) < 0) goto done;
-    FILE *f = fopen(path, "r");
-    if (f) {
-        int read_id = fscanf(f, "%31s", g_app_id);
-        int read_error = ferror(f);
-        if (fclose(f) < 0 || read_error) goto done;
-        if (read_id == 1) {
-            result = 0;
-            goto done;
-        }
-    } else if (errno != ENOENT) {
-        goto done;
-    }
-
-    // Lan dau cai dat: sinh App ID ngau nhien
-    unsigned char raw[4];
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0 || read(fd, raw, sizeof(raw)) != (ssize_t)sizeof(raw))
-        for (size_t i = 0; i < sizeof(raw); i++) raw[i] = rand() & 0xFF;
-    if (fd >= 0) close(fd);
-    snprintf(g_app_id, sizeof(g_app_id), "APP-%02X%02X%02X%02X", raw[0], raw[1], raw[2], raw[3]);
-
-    result = atomic_write_file(path, write_app_id, g_app_id);
-done:;
-    int saved = errno;
-    close(lock);
-    errno = saved;
-    return result;
+    return app_id_load(g_data_dir, g_app_id, sizeof(g_app_id));
 }
 
 int main(int argc, char *argv[]){

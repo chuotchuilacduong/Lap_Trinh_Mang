@@ -10,8 +10,22 @@ all: $(BIN)/garden_sim $(BIN)/controller
 $(BIN)/garden_sim: device/garden_sim.c device/device.c device/device_settings.c device/sim_session.c common/net.c common/atomic_file.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -Idevice -o $@ $(filter %.c,$^) $(LDLIBS)
 
-$(BIN)/controller: controller/controller.c controller/device_menu.c controller/garden_menu.c controller/garden_store.c common/net.c common/atomic_file.c $(HEADERS) | $(BIN)
+$(BIN)/controller: controller/controller.c controller/device_menu.c controller/garden_menu.c controller/garden_store.c controller/device_client.c common/net.c common/atomic_file.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -Icontroller -o $@ $(filter %.c,$^)
+
+# Giao dien do hoa: can GTK 3 (sudo apt install libgtk-3-dev pkg-config). Khong nam trong `all`
+# de garden_sim va controller van build duoc tren may khong co GTK.
+PKG_CONFIG ?= pkg-config
+GUI_SRC = gui/gui_main.c gui/gui_task.c gui/gui_detail.c gui/gui_dialogs.c \
+	controller/device_client.c controller/garden_store.c common/net.c common/atomic_file.c
+
+gui: $(BIN)/controller_gui
+
+$(BIN)/controller_gui: $(GUI_SRC) gui/gui.h $(HEADERS) | $(BIN)
+	@$(PKG_CONFIG) --exists gtk+-3.0 || \
+		{ echo "Thieu GTK 3. Cai dat: sudo apt install libgtk-3-dev pkg-config"; exit 1; }
+	$(CC) $(CFLAGS) -Icontroller -Igui $$($(PKG_CONFIG) --cflags gtk+-3.0) -o $@ $(GUI_SRC) \
+		$$($(PKG_CONFIG) --libs gtk+-3.0) $(LDLIBS)
 
 # Kiem thu tich hop bang Python: chay binary that qua stdin/stdout
 test-integration: all
@@ -38,7 +52,7 @@ $(COV)/test_store: $(COV)/test_store.o $(COV)/garden_store.o $(COV)/atomic_file.
 $(COV)/test_garden_store: $(COV)/test_garden_store.o $(COV)/garden_store.o $(COV)/atomic_file.o
 $(COV)/test_device: $(COV)/test_device.o $(COV)/device.o $(COV)/device_settings.o $(COV)/net.o $(COV)/atomic_file.o
 $(COV)/test_sim: $(COV)/test_sim.o $(COV)/device.o $(COV)/device_settings.o $(COV)/sim_session.o $(COV)/net.o $(COV)/atomic_file.o
-$(COV)/test_controller: $(COV)/test_controller.o $(COV)/device_menu.o $(COV)/garden_menu.o $(COV)/garden_store.o $(COV)/net.o $(COV)/atomic_file.o
+$(COV)/test_controller: $(COV)/test_controller.o $(COV)/device_menu.o $(COV)/garden_menu.o $(COV)/device_client.o $(COV)/garden_store.o $(COV)/net.o $(COV)/atomic_file.o
 # Ban garden_sim co do do phu, duoc test_controller chay lam thiet bi that
 $(COV)/garden_sim: $(COV)/garden_sim.o $(COV)/device.o $(COV)/device_settings.o $(COV)/sim_session.o $(COV)/net.o $(COV)/atomic_file.o
 
@@ -70,4 +84,4 @@ clean:
 reset-data:
 	rm -rf state logs data
 
-.PHONY: all test test-integration load-test clean reset-data
+.PHONY: all gui test test-integration load-test clean reset-data
