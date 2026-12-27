@@ -61,7 +61,14 @@ static void check_device(int index){
     wait_idle();
     g_assert_true(g_str_has_suffix(gtk_label_get_text(GTK_LABEL(ui.status)), ": RESET"));
     load_log();
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(detail.log_auto), FALSE);
+    detail.log_visible = TRUE;
+    log_tick(NULL);
+    g_assert_false(detail.log_loading);
+    load_log();
     WAIT_FOR(!detail.log_loading);
+    g_assert_cmpint(atoi(gtk_label_get_text(GTK_LABEL(detail.log_count))), >, 0);
+    detail.log_visible = FALSE;
     GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(detail.log_view));
     g_assert_cmpint(gtk_text_buffer_get_char_count(buffer), >, 0);
 }
