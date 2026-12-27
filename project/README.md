@@ -69,6 +69,30 @@ make gui
 
 Số liệu tự cập nhật mỗi 2 giây. Lệnh mạng chạy ở luồng phụ (`GTask`) nên cửa sổ không bị treo khi thiết bị không phản hồi. Trước mỗi thay đổi, giao diện đọc lại `gardens.txt`, nên dùng chung thư mục `-d` với `controller` mà không ghi đè thay đổi của nhau.
 
+#### Kiểm tra 15 tiêu chí bằng GUI và server
+
+Chạy `make all gui`, mở `./bin/garden_sim config/garden1.conf` rồi mở `./bin/controller_gui -b 127.0.0.1` ở terminal thứ hai. Dùng vườn thử riêng khi đổi mật khẩu hoặc khôi phục mặc định.
+
+| Tiêu chí | Điểm | Thao tác và kết quả cần kiểm tra |
+|---|---:|---|
+| 1. Truyền dòng | 1 | Mở Nhật ký để nhận nhiều dòng. Chạy `make test` để kiểm tra cả dòng bị chia nhỏ và nhiều dòng trong một lần đọc ở `common/net.c`. |
+| 2. Socket server | 2 | Mở thêm GUI với `-b 127.0.0.1 -d /tmp/garden-demo-2`. Quét khi cửa sổ đầu đang cập nhật. `device/garden_sim.c` dùng `poll` cho UDP và TCP. |
+| 3. Xác thực | 1 | Nhập sai mật khẩu, kiểm tra thiết bị chưa cho điều khiển. Server kiểm tra token với từng lệnh. |
+| 4. Khởi tạo | 1 | Xem Thông số khi kết nối lần đầu. Dùng Mặc định và xác nhận để đặt lại cấu hình. |
+| 5. Quét | 2 | Chọn Quét thiết bị, kiểm tra đủ bốn ID rồi thêm vào vườn. |
+| 6. Kết nối | 2 | Chọn từng ID và kết nối bằng mật khẩu hiện tại. Di chuột lên số thiết bị trực tuyến để xem phân loại kết nối. |
+| 7. Mật khẩu | 1 | Trong menu thiết bị, chọn Đổi mật khẩu. Kiểm tra lại từ ứng dụng thứ hai. |
+| 8. Nguồn | 1 | Thử công tắc từng dòng và Bật tất cả / Tắt tất cả. Đối chiếu mục Nguồn trong Thông tin. |
+| 9. Tưới | 1 | Lưu Hmin, Hmax, thể tích và lịch như `06:00,17:00`. |
+| 10. Bón phân | 2 | Lưu Nmin, Pmin, Kmin, nồng độ C và thể tích V. Tự động bón theo ngưỡng NPK, chưa có lịch giờ riêng. |
+| 11. Đèn | 1 | Lưu công suất và khung giờ như `18:00-22:00`. |
+| 12. Chạy trực tiếp | 1 | Bật nguồn rồi thử Tưới ngay, Bón ngay và Bật đèn trong Điều khiển. Xem lại lịch sau khi chạy. |
+| 13. Thông tin | 2 | Chọn lần lượt cảm biến, bơm, bộ bón phân và đèn. Đối chiếu Thông tin với giá trị vừa lưu. |
+| 14. Nhật ký | 1 | So sánh Nhật ký từng thiết bị với `logs/<ID>.log` trên server. |
+| 15. Quản lý vườn | 1 | Tạo, sửa tên và vị trí ở thanh bên. Chuyển thiết bị bằng menu, xóa vườn trống và mở lại để kiểm tra lưu trữ. |
+
+Chạy `make test-gui` trong phiên đồ họa GTK 3 để thử với server và dữ liệu tạm. Bài thử gọi các hàm xử lý GTK và lớp mạng của GUI. Các thao tác hộp thoại và bố cục vẫn cần kiểm tra trực quan.
+
 **Demo nhanh** (`controller` dòng lệnh)**:**
 1. **2. Quét thiết bị**, rồi thêm thiết bị vào vườn.
 2. **3. Kết nối thiết bị**, nhập mật khẩu `123456`.

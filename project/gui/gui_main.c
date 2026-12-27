@@ -45,7 +45,7 @@ static struct {
     GtkWidget *title, *location, *clock;
     GtkWidget *power_on, *power_off;
     GtkWidget *values[G_N_ELEMENTS(METRICS)], *notes[G_N_ELEMENTS(METRICS)];
-    GtkWidget *devices;
+    GtkWidget *devices, *connections;
     DeviceRow rows[MAX_CDEVICES];
     int n_rows;
     GtkWidget *status;
@@ -309,15 +309,29 @@ static void rebuild_devices(void){
 }
 
 void ui_refresh(void){
+    int online = 0, offline = 0, pending = 0;
     const char *day = NULL, *time = NULL;
     for (int i = 0; i < ui.n_rows; i++) {
         refresh_row(&ui.rows[i]);
         CDevice *d = store_find_device(ui.rows[i].id);
-        if (day == NULL && d && d->token[0] && live_get(d->id)->state == LIVE_ONLINE) {
+        if (!d || !d->token[0]) continue;
+        Live *live = live_get(d->id);
+        if (live->state == LIVE_OFFLINE) offline++;
+        else if (live->state != LIVE_ONLINE) pending++;
+        else online++;
+        if (day == NULL && live->state == LIVE_ONLINE) {
             day = live_value(d->id, "day");
             time = live_value(d->id, "time");
         }
     }
+    char *summary = g_strdup_printf("%d/%d trực tuyến", online, ui.n_rows);
+    char *details = g_strdup_printf("%d mất liên lạc · %d đang đọc · %d chưa kết nối",
+                                    offline, pending, ui.n_rows - online - offline - pending);
+    gtk_label_set_text(GTK_LABEL(ui.connections), summary);
+    gtk_widget_set_tooltip_text(ui.connections, details);
+    g_free(details);
+    g_free(summary);
+
     char *clock = day && time ? g_strdup_printf("Ngày %s, %s (mô phỏng)", day, time) : g_strdup("");
     gtk_label_set_text(GTK_LABEL(ui.clock), clock);
     gtk_widget_set_visible(ui.clock, *clock != '\0');
@@ -462,6 +476,12 @@ static GtkWidget *build_garden_page(void){
         else gtk_grid_attach(GTK_GRID(grid), tile, (i - 4) * 4, 1, 4, 1);
     }
     gtk_box_pack_start(GTK_BOX(page), grid, FALSE, FALSE, 0);
+
+    GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_pack_start(GTK_BOX(toolbar), make_label("Thiết bị", "heading"), FALSE, FALSE, 0);
+    ui.connections = make_label("", "dim-label");
+    gtk_box_pack_start(GTK_BOX(toolbar), ui.connections, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), toolbar, FALSE, FALSE, 0);
 
     ui.devices = gtk_list_box_new();
     add_class(ui.devices, "devices");
