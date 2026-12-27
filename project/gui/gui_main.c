@@ -242,7 +242,10 @@ static GtkWidget *build_device_row(const CDevice *d, DeviceRow *r){
     GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
     GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(line), make_label(type_name(d->type), "value"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(line), make_label(d->id, "dim-label"), FALSE, FALSE, 0);
+    GtkWidget *id = make_label(d->id, "dim-label");
+    gtk_label_set_ellipsize(GTK_LABEL(id), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_set_tooltip_text(id, d->id);
+    gtk_box_pack_start(GTK_BOX(line), id, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(text), line, FALSE, FALSE, 0);
     r->summary = make_label("", "dim-label");
     gtk_label_set_ellipsize(GTK_LABEL(r->summary), PANGO_ELLIPSIZE_END);
@@ -250,6 +253,7 @@ static GtkWidget *build_device_row(const CDevice *d, DeviceRow *r){
     gtk_box_pack_start(GTK_BOX(box), text, TRUE, TRUE, 0);
 
     r->state = make_label("", "state");
+    gtk_widget_set_valign(r->state, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(box), r->state, FALSE, FALSE, 0);
     r->power = gtk_switch_new();
     gtk_widget_set_valign(r->power, GTK_ALIGN_CENTER);
@@ -443,6 +447,8 @@ static GtkWidget *build_garden_page(void){
     for (int i = 0; i < (int)G_N_ELEMENTS(METRICS); i++) {
         GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
         add_class(tile, "tile");
+        add_class(tile, i < 4 ? "soil" : "usage");
+        gtk_widget_set_tooltip_text(tile, METRICS[i].title);
         ui.values[i] = make_label("—", "metric");
         ui.notes[i] = make_label("", "hint");
         GtkWidget *title = make_label(METRICS[i].title, "dim-label");
@@ -495,19 +501,23 @@ static GtkWidget *build_empty_page(void){
 static void load_css(void){
     static const char css[] =
         ".sidebar { background: @theme_base_color; border-right: 1px solid @borders; }"
-        ".detail { border-left: 1px solid @borders; }"
+        ".detail { background: @theme_base_color; border-left: 1px solid @borders; }"
         ".title-text { font-size: 20px; font-weight: bold; }"
         ".heading { font-size: 16px; font-weight: bold; }"
         ".value { font-weight: bold; }"
         ".metric { font-size: 19px; font-weight: bold; }"
-        ".hint { font-size: 11px; opacity: 0.65; }"
+        ".hint { font-size: 12px; opacity: 0.8; }"
         ".tile { padding: 10px 12px; border: 1px solid @borders; border-radius: 8px; background: @theme_base_color; }"
+        ".tile.soil { border-top: 3px solid #339978; }"
+        ".tile.usage { border-top: 3px solid #508bc4; }"
         ".devices { border: 1px solid @borders; border-radius: 8px; }"
         ".devices row { border-bottom: 1px solid alpha(@borders, 0.6); }"
-        ".state { font-size: 12px; opacity: 0.8; }"
-        ".state.online { color: #2e8b57; opacity: 1; }"
+        ".devices row:hover { background-color: alpha(@theme_selected_bg_color, 0.09); }"
+        ".devices row:selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+        ".state { font-size: 12px; padding: 4px 8px; border-radius: 12px; background: alpha(currentColor, 0.09); }"
+        ".state.online { color: mix(@theme_fg_color, #219764, 0.65); opacity: 1; }"
         ".state.offline { color: @error_color; opacity: 1; }"
-        "row:selected .state { color: inherit; }"
+        ".devices row:selected .state { color: @theme_selected_fg_color; }"
         ".statusbar { padding: 7px 12px; border-top: 1px solid @borders; }"
         "label.error { color: @error_color; }";
     GtkCssProvider *p = gtk_css_provider_new();
