@@ -7,6 +7,8 @@
 #include <math.h>
 #include <string.h>
 
+#define NO_NAME "-"            // ghi thay cho ten vuon rong
+
 typedef struct {
     long next_record, last_record_at, manual_until, last_auto;
     Environment last_reading;
@@ -28,9 +30,13 @@ static void session_path(const Device *devices, int count, char *path, size_t si
 
 static int write_session(FILE *f, const void *data){
     const SessionData *session = data;
-    if (fprintf(f, "GARDEN_SESSION 1 %d %ld %d\n%.17g %.17g %.17g %.17g\n",
-                session->count, g_sim_min, g_start_tod, g_env.humidity, g_env.n, g_env.p, g_env.k) < 0)
+    if (fprintf(f, "GARDEN_SESSION 2 %d %ld %d %d\n", session->count, g_sim_min, g_start_tod, g_nplots) < 0)
         return -1;
+    for (int i = 0; i < g_nplots; i++) {
+        const Plot *p = &g_plots[i];
+        if (fprintf(f, "%s %.17g %.17g %.17g %.17g\n", p->name[0] ? p->name : NO_NAME,
+                    p->env.humidity, p->env.n, p->env.p, p->env.k) < 0) return -1;
+    }
     for (int i = 0; i < session->count; i++) {
         const Device *d = &session->devices[i];
         const Environment *reading = &d->last_reading;
@@ -76,15 +82,50 @@ static void restore_device(Device *d, const DeviceRuntime *r){
     d->energy_wh = r->energy_wh;
 }
 
+static int read_env(FILE *f, Environment *env){
+    return fscanf(f, "%lf %lf %lf %lf", &env->humidity, &env->n, &env->p, &env->k) == 4 &&
+           environment_valid(env) ? 0 : -1;
+}
+
+/*
+ * Doc dat cua cac vuon vao envs[] theo thu tu cua g_plots.
+ * Ban 1 chi co 1 manh dat chung: moi vuon tiep tuc tu manh dat do.
+ * Tra ve 0 neu khop, 1 neu danh sach vuon da thay doi, -1 neu file hong.
+ */
+static int read_plots(FILE *f, int version, Environment *envs){
+    Environment env;
+    if (version == 1) {
+        if (read_env(f, &env) < 0) return -1;
+        for (int i = 0; i < g_nplots; i++) envs[i] = env;
+        return 0;
+    }
+    int n, seen[MAX_PLOTS] = { 0 };
+    if (fscanf(f, "%d", &n) != 1 || n < 1 || n > MAX_PLOTS) return -1;
+    if (n != g_nplots) return 1;
+    for (int i = 0; i < n; i++) {
+        char name[32];
+        if (fscanf(f, "%31s", name) != 1 || read_env(f, &env) < 0) return -1;
+        if (strcmp(name, NO_NAME) == 0) name[0] = '\0';
+        int k = 0;
+        // Chi co 1 vuon thi doi ten vuon van la manh dat cu
+        while (n > 1 && k < n && strcmp(g_plots[k].name, name) != 0) k++;
+        if (k == n) return 1;
+        if (seen[k]) return -1;
+        seen[k] = 1;
+        envs[k] = env;
+    }
+    return 0;
+}
+
 static int read_session(FILE *f, Device *devices, int count){
     int version, saved_count, start;
     long minute;
-    Environment env;
+    Environment envs[MAX_PLOTS];
     if (fscanf(f, "GARDEN_SESSION %d %d %ld %d", &version, &saved_count, &minute, &start) != 4 ||
-        version != 1 || saved_count < 1 || minute < 0 || minute > LONG_MAX / 2 ||
-        minute > (INT_MAX - 2LL) * 1440 || start < 0 || start >= 1440 ||
-        fscanf(f, "%lf %lf %lf %lf", &env.humidity, &env.n, &env.p, &env.k) != 4 || !environment_valid(&env))
-        return -1;
+        version < 1 || version > 2 || saved_count < 1 || minute < 0 || minute > LONG_MAX / 2 ||
+        minute > (INT_MAX - 2LL) * 1440 || start < 0 || start >= 1440) return -1;
+    int plots = read_plots(f, version, envs);
+    if (plots != 0) return plots;
     if (saved_count != count) return 1;
 
     DeviceRuntime records[count];
@@ -109,7 +150,7 @@ static int read_session(FILE *f, Device *devices, int count){
     if (fscanf(f, " %c", &trailing) != EOF || ferror(f)) return -1;
     g_sim_min = minute;
     g_start_tod = start;
-    g_env = env;
+    for (int i = 0; i < g_nplots; i++) g_plots[i].env = envs[i];
     for (int i = 0; i < count; i++) restore_device(&devices[i], &records[i]);
     return 0;
 }

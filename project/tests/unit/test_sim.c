@@ -69,6 +69,40 @@ static void test_load_config(void){
     CHECK_INT(n_devices, MAX_DEVICES);
 }
 
+static void test_load_gardens(void){
+    write_file("g.conf", "sensor S0 pw 1\ngarden Rau\nsensor S1 pw 2\npump P1 pw 3\n"
+                         "garden Hoa\nsensor S2 pw 4\ngarden\tRau\r\nlight L1 pw 5\n");
+    reset_sim();
+    CHECK_INT(load_config("g.conf"), 0);
+    CHECK_INT(g_nplots, 3);
+    CHECK_STR(devices[0].plot->name, "");
+    CHECK_STR(devices[1].plot->name, "Rau");
+    CHECK(devices[1].plot == devices[2].plot);
+    CHECK_STR(devices[3].plot->name, "Hoa");
+    CHECK(devices[4].plot == devices[1].plot);            // khai bao lai vuon cu
+
+    // Khong con vuon thua khi moi thiet bi deu co vuon
+    write_file("g1.conf", "garden Rau\nsensor S1 pw 2\n");
+    reset_sim();
+    CHECK_INT(load_config("g1.conf"), 0);
+    CHECK_INT(g_nplots, 1);
+    CHECK_STR(g_plots[0].name, "Rau");
+
+    const char *bad[] = { "garden\nsensor S1 pw 2\n", "garden Hai Tu\nsensor S1 pw 2\n",
+                          "garden -\nsensor S1 pw 2\n", "garden a|b\nsensor S1 pw 2\n",
+                          "garden 12345678901234567890123456789012\nsensor S1 pw 2\n" };
+    for (int i = 0; i < 5; i++) {
+        write_file("bad.conf", bad[i]);
+        reset_sim();
+        CHECK_INT(load_config("bad.conf"), -1);
+    }
+    char big[1024] = "sensor S0 pw 1\n";
+    for (int i = 0; i < MAX_PLOTS; i++) sprintf(big + strlen(big), "garden G%d\n", i);
+    write_file("many.conf", big);
+    reset_sim();
+    CHECK_INT(load_config("many.conf"), -1);
+}
+
 static void test_open_udp(void){
     int a = open_udp(19703);
     CHECK(a >= 0);
@@ -150,8 +184,8 @@ static void check_scan(void){
         buf[n > 0 ? n : 0] = '\0';
         strcat(all, buf);
     }
-    CHECK_HAS(all, "DEVICE S1 SENSOR 17701 ON");
-    CHECK_HAS(all, "DEVICE L1 LIGHT 17702 ON");
+    CHECK_HAS(all, "DEVICE S1 SENSOR 17701 ON -\r\n");
+    CHECK_HAS(all, "DEVICE L1 LIGHT 17702 ON Hoa\r\n");
     close(u);
 }
 
@@ -201,7 +235,7 @@ static void check_connection_limit(void){
 }
 
 static void test_main_loop(void){
-    write_file("run.conf", "scan_port 19701\nsensor S1 pw 17701\nlight L1 pw 17702\n");
+    write_file("run.conf", "scan_port 19701\nsensor S1 pw 17701\ngarden Hoa\nlight L1 pw 17702\n");
     char *argv[] = { "sim", "run.conf", "-s", "600" };
     MainArgs args = { 4, argv, -1 };
     reset_sim();
@@ -237,10 +271,10 @@ static void test_restore_checkpoint(void){
     dev_init(&previous[1], DEV_SENSOR, "CP-B", "pw", 2);
     g_start_tod = 60;
     g_sim_min = 200;
-    g_env = (Environment){ 80, 20, 10, 50 };
+    g_plots[0].env = (Environment){ 80, 20, 10, 50 };
     previous[0].total_water = 12.5;
     previous[0].last_auto = 199;
-    previous[1].last_reading = g_env;
+    previous[1].last_reading = g_plots[0].env;
     previous[1].last_record_at = 180;
     CHECK_INT(sim_session_load(previous, 2), 1);
     CHECK_INT(sim_session_save(previous, 2), 0);
@@ -252,7 +286,7 @@ static void test_restore_checkpoint(void){
     CHECK_INT(sim_session_load(restored, 2), 0);
     CHECK_INT(g_sim_min, 200);
     CHECK_INT(g_start_tod, 60);
-    CHECK(g_env.humidity == 80);
+    CHECK(g_plots[0].env.humidity == 80);
     CHECK(restored[1].total_water == 12.5);
     CHECK_INT(restored[1].last_auto, 199);
     CHECK_INT(restored[0].last_record_at, 180);
@@ -262,6 +296,60 @@ static void test_restore_checkpoint(void){
     write_file("state/CP-A.session", "GARDEN_SESSION 1 2 200 60\n80 20 10 50\nCP-A PUMP");
     CHECK_INT(sim_session_load(previous, 2), -1);
     CHECK_INT(errno, EINVAL);
+}
+
+static void set_plots(const char *a, const char *b){
+    plot_init(&g_plots[0], a);
+    if (b) plot_init(&g_plots[1], b);
+    g_nplots = b ? 2 : 1;
+}
+
+static void test_restore_gardens(void){
+    Device d;
+    dev_init(&d, DEV_PUMP, "PL-A", "pw", 1);
+    g_sim_min = 10;
+    set_plots("Rau", "Hoa");
+    g_plots[0].env.humidity = 80;
+    g_plots[1].env.humidity = 20;
+    CHECK_INT(sim_session_save(&d, 1), 0);
+
+    set_plots("Hoa", "Rau");                               // doi thu tu trong cau hinh
+    CHECK_INT(sim_session_load(&d, 1), 0);
+    CHECK(g_plots[0].env.humidity == 20 && g_plots[1].env.humidity == 80);
+
+    set_plots("Hoa", "Cay");                               // vuon khac -> mo phong moi
+    CHECK_INT(sim_session_load(&d, 1), 1);
+    CHECK(g_plots[0].env.humidity == 55);
+    set_plots("Hoa", NULL);
+    CHECK_INT(sim_session_load(&d, 1), 1);
+
+    // Chi 1 vuon: dat ten hoac doi ten van giu dat cu
+    set_plots("", NULL);
+    g_plots[0].env.humidity = 33;
+    CHECK_INT(sim_session_save(&d, 1), 0);
+    set_plots("Moi", NULL);
+    CHECK_INT(sim_session_load(&d, 1), 0);
+    CHECK(g_plots[0].env.humidity == 33);
+    CHECK_STR(g_plots[0].name, "Moi");
+
+    // File cua ban cu: 1 manh dat chung cho moi vuon
+    const char *row = "PL-A PUMP 0 -1 0 -15 0 0 0 0 0 7 0 0\n";
+    char old[256];
+    snprintf(old, sizeof(old), "GARDEN_SESSION 1 1 10 60\n44 20 10 50\n%s", row);
+    write_file("state/PL-A.session", old);
+    set_plots("Rau", "Hoa");
+    CHECK_INT(sim_session_load(&d, 1), 0);
+    CHECK(g_plots[0].env.humidity == 44 && g_plots[1].env.humidity == 44);
+    CHECK(d.total_water == 7);
+
+    const char *bad[] = { "GARDEN_SESSION 3 1 10 60 1\n- 44 20 10 50\n", "GARDEN_SESSION 1 1 10 60\n144 20 10 50\n",
+                          "GARDEN_SESSION 2 1 10 60 0\n", "GARDEN_SESSION 2 1 10 60 2\nRau 44 20 10 50\nHoa 4",
+                          "GARDEN_SESSION 2 1 10 60 2\nRau 44 20 10 50\nRau 44 20 10 50\n" };
+    for (int i = 0; i < 5; i++) {
+        write_file("state/PL-A.session", bad[i]);
+        CHECK_INT(sim_session_load(&d, 1), -1);
+    }
+    set_plots("", NULL);
 }
 
 int main(void){
@@ -274,9 +362,11 @@ int main(void){
     freopen("/dev/null", "w", stdout);     // bo log cua mo phong
 
     RUN_TEST(test_load_config);
+    RUN_TEST(test_load_gardens);
     RUN_TEST(test_open_udp);
     RUN_TEST(test_main_errors);
     RUN_TEST(test_main_loop);
     RUN_TEST(test_restore_checkpoint);
+    RUN_TEST(test_restore_gardens);
     return TEST_SUMMARY("test_sim");
 }

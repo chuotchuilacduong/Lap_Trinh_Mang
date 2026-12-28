@@ -27,6 +27,7 @@ typedef struct {
 typedef struct {
     char id[32], type[16], ip[64], power[8];
     int port;
+    char garden[32];      // ten vuon do server khai bao, rong neu khong co
 } Found;
 
 int link_connect(Link *l, const char *ip, int port);
@@ -42,8 +43,13 @@ const char *kv_get(const KV *kv, int n, const char *key);
 
 /* Gui goi tin SCAN. Tra ve socket de doc phan hoi, -1 neu loi (xem errno) */
 int scan_open(const char *bcast, int port, const char *app_id);
-/* Doc phan hoi trong timeout_ms roi dong socket. Tra ve so thiet bi (bo trung ID) */
+/* Doc phan hoi trong timeout_ms roi dong socket. Tra ve so thiet bi (bo phan hoi lap lai) */
 int scan_collect(int fd, Found *found, int max, int timeout_ms);
+/*
+ * Thiet bi da luu trong vuon `garden` nay tra loi tu dia chi khac: co nen tu cap nhat dia chi khong?
+ * 0 neu co ve la thiet bi khac trung ID: vuon tren server khac ten, hoac nhieu may cung tra loi ID nay.
+ */
+int scan_same_device(const Found *found, int n, int i, const char *garden);
 
 /* Doc App ID tu <dir>/app_id, tao moi neu chua co. Tra ve 0 neu thanh cong */
 int app_id_load(const char *dir, char *id, size_t sz);

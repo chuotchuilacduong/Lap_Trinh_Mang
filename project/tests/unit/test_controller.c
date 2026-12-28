@@ -141,7 +141,8 @@ static void fake_stop(void){
     close(fake.lfd);
 }
 
-/* Thiet bi gia tra loi quet: 1 dong rac + 2 lan cung 1 thiet bi */
+/* Thiet bi gia tra loi quet bang cac dong trong udp_replies */
+static const char *const *udp_replies;
 static void *fake_udp_main(void *p){
     int u = *(int *)p;
     char buf[256];
@@ -149,11 +150,25 @@ static void *fake_udp_main(void *p){
     socklen_t flen = sizeof(from);
     struct pollfd pfd = { .fd = u, .events = POLLIN };
     if (poll(&pfd, 1, 3000) > 0 && recvfrom(u, buf, sizeof(buf), 0, (struct sockaddr *)&from, &flen) > 0) {
-        const char *replies[] = { "RAC\r\n", "DEVICE X1 PUMP 1 ON\r\n", "DEVICE X1 PUMP 1 ON\r\n" };
-        for (int i = 0; i < 3; i++)
-            sendto(u, replies[i], strlen(replies[i]), 0, (struct sockaddr *)&from, flen);
+        for (int i = 0; udp_replies[i]; i++)
+            sendto(u, udp_replies[i], strlen(udp_replies[i]), 0, (struct sockaddr *)&from, flen);
     }
     return NULL;
+}
+
+/* Quet voi thiet bi gia va noi dung nguoi dung nhap */
+static void scan_fake(const char *const *replies, const char *input){
+    int u = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(FAKE_UDP), .sin_addr.s_addr = INADDR_ANY };
+    bind(u, (struct sockaddr *)&a, sizeof(a));
+    pthread_t th;
+    udp_replies = replies;
+    pthread_create(&th, NULL, fake_udp_main, &u);
+    g_scan_port = FAKE_UDP;
+    run_input(input, menu_scan);
+    pthread_join(th, NULL);
+    close(u);
+    g_scan_port = SIM_SCAN;
 }
 
 /* Cac ham boc de goi qua run_input */
@@ -323,17 +338,49 @@ static void test_scan(void){
     CHECK(strstr(out, "Dang quet thiet bi") == NULL);
 
     // Phan hoi rac va trung lap bi bo qua
-    int u = socket(AF_INET, SOCK_DGRAM, 0);
-    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(FAKE_UDP), .sin_addr.s_addr = INADDR_ANY };
-    bind(u, (struct sockaddr *)&a, sizeof(a));
-    pthread_t th;
-    pthread_create(&th, NULL, fake_udp_main, &u);
-    g_scan_port = FAKE_UDP;
-    run_input("0\n", menu_scan);
-    pthread_join(th, NULL);
-    close(u);
+    const char *replies[] = { "RAC\r\n", "DEVICE X1 PUMP 1 ON\r\n", "DEVICE X1 PUMP 1 ON\r\n", NULL };
+    scan_fake(replies, "0\n");
     CHECK_HAS(out, "Tim thay 1 thiet bi");
-    g_scan_port = SIM_SCAN;
+}
+
+static void test_scan_server_gardens(void){
+    g_ngardens = g_ndevices = 0;
+    store_add_garden("CuaToi", "");
+    const char *replies[] = { "DEVICE Y1 PUMP 1 ON VuonBan\r\n", "DEVICE Y2 LIGHT 2 ON VuonBan\r\n",
+                              "DEVICE Y3 LIGHT 3 ON -\r\n", NULL };
+    // Y1: Enter = vuon cua server; Y2: chon vuon khac; Y3: server khong dat ten vuon
+    scan_fake(replies, "1\n\n2\n0\n1\n3\n1\n0\n");
+    CHECK_HAS(out, "Thiet bi thuoc vuon VuonBan tren server");
+    CHECK_STR(store_find_device("Y1")->garden, "VuonBan");
+    CHECK_STR(store_find_device("Y2")->garden, "CuaToi");
+    CHECK_STR(store_find_device("Y3")->garden, "CuaToi");
+    CHECK_INT(g_ngardens, 2);
+
+    // Vuon cung ten, dia chi moi -> tu cap nhat. Vuon khac ten -> co the la thiet bi khac trung ID
+    const char *moved[] = { "DEVICE Y1 PUMP 11 ON VuonBan\r\n", "DEVICE Y2 LIGHT 12 ON VuonBan\r\n", NULL };
+    scan_fake(moved, "0\n");
+    CHECK_INT(store_find_device("Y1")->port, 11);
+    CHECK_INT(store_find_device("Y2")->port, 2);
+    CHECK_HAS(out, "Trung ID voi 127.0.0.1:2 da luu trong vuon CuaToi");
+
+    // 2 may cung tra loi 1 ID: hien ca hai, khong tu doi dia chi
+    const char *twice[] = { "DEVICE Y1 PUMP 21 ON VuonBan\r\n", "DEVICE Y1 PUMP 22 ON VuonBan\r\n", NULL };
+    scan_fake(twice, "0\n");
+    CHECK_HAS(out, "Tim thay 2 thiet bi");
+    CHECK_INT(store_find_device("Y1")->port, 11);
+    scan_fake(twice, "2\n\n0\n");                        // nguoi dung tu chon
+    CHECK_INT(store_find_device("Y1")->port, 22);
+
+    // Danh sach vuon day
+    while (g_ngardens < MAX_GARDENS) {
+        char name[16];
+        snprintf(name, sizeof(name), "V%d", g_ngardens);
+        store_add_garden(name, "");
+    }
+    const char *extra[] = { "DEVICE Y9 PUMP 1 ON VuonThua\r\n", NULL };
+    scan_fake(extra, "1\n\n0\n");
+    CHECK_HAS(out, "Danh sach vuon da day");
+    CHECK(store_find_device("Y9") == NULL);
 }
 
 static void test_choose_device(void){
@@ -757,6 +804,7 @@ int main(int argc, char *argv[]){
     RUN_TEST(test_app_id);
     RUN_TEST(test_app_id_shared_directory);
     RUN_TEST(test_scan);
+    RUN_TEST(test_scan_server_gardens);
     RUN_TEST(test_choose_device);
     RUN_TEST(test_connect);
     RUN_TEST(test_auto_connect_and_unauthorized);

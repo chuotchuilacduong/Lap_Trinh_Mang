@@ -282,7 +282,7 @@ void dialog_power_all(gboolean on){
 
 /* ===================== Quet thiet bi ===================== */
 
-enum { COL_PICK, COL_ID, COL_TYPE, COL_ADDR, COL_POWER, COL_GARDEN, COL_INDEX, N_COLS };
+enum { COL_PICK, COL_ID, COL_TYPE, COL_ADDR, COL_POWER, COL_SERVER, COL_GARDEN, COL_INDEX, N_COLS };
 
 /* Song toi khi hop thoai dong VA luong quet xong (ref-count) */
 typedef struct {
@@ -316,18 +316,23 @@ static void scan_run(GTask *task, gpointer source, gpointer data, GCancellable *
     g_task_return_boolean(task, TRUE);
 }
 
-/* Thiet bi da biet nhung doi IP/cong: cap nhat dia chi da luu */
+/* Thiet bi da luu nhung doi IP/cong (khong tinh thiet bi khac trung ID) */
+static gboolean moved(const ScanJob *j, int i, const CDevice *d){
+    const Found *f = &j->found[i];
+    return (strcmp(d->ip, f->ip) != 0 || d->port != f->port) && scan_same_device(j->found, j->n, i, d->garden);
+}
+
 static void update_addresses(const ScanJob *j){
     gboolean stale = FALSE;
     for (int i = 0; i < j->n; i++) {
         CDevice *d = store_find_device(j->found[i].id);
-        if (d && (strcmp(d->ip, j->found[i].ip) != 0 || d->port != j->found[i].port)) stale = TRUE;
+        if (d && moved(j, i, d)) stale = TRUE;
     }
     if (!stale || !store_begin()) return;
     for (int i = 0; i < j->n; i++) {
         const Found *f = &j->found[i];
         CDevice *d = store_find_device(f->id);
-        if (d) store_add_device(d->garden, f->id, f->type, f->ip, f->port);
+        if (d && moved(j, i, d)) store_add_device(d->garden, f->id, f->type, f->ip, f->port);
     }
     store_commit();
     ui_rebuild();
@@ -345,19 +350,32 @@ static void scan_done(GObject *source, GAsyncResult *res, gpointer data){
     memcpy(s->found, j->found, sizeof(s->found));
     s->n = j->n;
     gtk_list_store_clear(s->list);
+    gboolean named = FALSE, clash = FALSE;
     for (int i = 0; i < j->n; i++) {
         const Found *f = &j->found[i];
         CDevice *d = store_find_device(f->id);
         char addr[80];
         g_snprintf(addr, sizeof(addr), "%s:%d", f->ip, f->port);
+        gboolean other = d && (strcmp(d->ip, f->ip) != 0 || d->port != f->port);
+        char *saved = other ? g_strdup_printf("%s (địa chỉ khác)", d->garden) : g_strdup(d ? d->garden : "(mới)");
+        if (f->garden[0]) named = TRUE;
+        if (other) clash = TRUE;
         gtk_list_store_insert_with_values(s->list, NULL, -1, COL_PICK, d == NULL, COL_ID, f->id,
                                           COL_TYPE, type_name(f->type), COL_ADDR, addr,
                                           COL_POWER, strcmp(f->power, "ON") == 0 ? "Bật" : "Tắt",
-                                          COL_GARDEN, d ? d->garden : "(mới)", COL_INDEX, i, -1);
+                                          COL_SERVER, f->garden[0] ? f->garden : "-",
+                                          COL_GARDEN, saved, COL_INDEX, i, -1);
+        g_free(saved);
     }
+    // Server co khai bao ten vuon: de trong o "Them vao vuon" de dung ten do
+    GtkWidget *entry = gtk_bin_get_child(GTK_BIN(s->garden));
+    if (named && strcmp(gtk_entry_get_text(GTK_ENTRY(entry)), app.garden) == 0)
+        gtk_entry_set_text(GTK_ENTRY(entry), "");
     char *note;
     if (j->error) note = g_strdup_printf("Không gửi được gói tin quét: %s", g_strerror(j->error));
     else if (j->n == 0) note = g_strdup("Không tìm thấy thiết bị nào. Hãy thử nhập IP của máy chạy garden_sim.");
+    else if (clash) note = g_strdup("Có thiết bị trùng ID với thiết bị đã lưu ở địa chỉ khác. "
+                                    "Chỉ chọn nếu muốn thay bằng thiết bị vừa quét.");
     else note = g_strdup_printf("Tìm thấy %d thiết bị. Chọn thiết bị cần thêm rồi chọn vườn.", j->n);
     gtk_label_set_text(GTK_LABEL(s->note), note);
     g_free(note);
@@ -399,13 +417,14 @@ static void on_pick(GtkCellRendererToggle *cell, char *path, gpointer data){
     gtk_list_store_set(s->list, &it, COL_PICK, !on, -1);
 }
 
-/* Them cac thiet bi da danh dau. Tra ve NULL neu thanh cong, nguoc lai la ly do */
-static const char *scan_add(ScanDlg *s, const char *garden){
-    if (!valid_name(garden, sizeof(((Garden *)0)->name)))
-        return "Hãy chọn vườn, hoặc nhập tên vườn mới (tối đa 31 byte, không dấu cách)";
+/* Them cac thiet bi da danh dau; garden rong = dung ten vuon do server khai bao. Tra ve NULL neu thanh cong, nguoc lai la ly do */
+static const char *scan_add(ScanDlg *s, const char *chosen){
+    static const char *const bad_name =
+        "Hãy chọn vườn, hoặc nhập tên vườn mới (tối đa 31 byte, không dấu cách)";
     if (!store_begin()) return "Không đọc được dữ liệu vườn";
+    const char *garden = chosen;
     int added = 0;
-    gboolean full = FALSE;
+    gboolean full = FALSE, several = FALSE;
     GtkTreeModel *m = GTK_TREE_MODEL(s->list);
     GtkTreeIter it;
     for (gboolean ok = gtk_tree_model_get_iter_first(m, &it); ok; ok = gtk_tree_model_iter_next(m, &it)) {
@@ -413,15 +432,18 @@ static const char *scan_add(ScanDlg *s, const char *garden){
         int i;
         gtk_tree_model_get(m, &it, COL_PICK, &pick, COL_INDEX, &i, -1);
         if (!pick) continue;
-        if (!store_find_garden(garden) && !store_add_garden(garden, "")) return "Danh sách vườn đã đầy";
         const Found *f = &s->found[i];
+        if (added > 0 && !chosen[0] && strcmp(garden, f->garden) != 0) several = TRUE;
+        garden = chosen[0] ? chosen : f->garden;
+        if (!valid_name(garden, sizeof(((Garden *)0)->name))) return bad_name;
+        if (!store_find_garden(garden) && !store_add_garden(garden, "")) return "Danh sách vườn đã đầy";
         if (store_add_device(garden, f->id, f->type, f->ip, f->port)) added++;
         else full = TRUE;
     }
     if (added == 0) return full ? "Danh sách thiết bị đã đầy" : "Chưa chọn thiết bị nào";
     if (!store_commit()) return "Không lưu được, hãy thử lại";
     g_strlcpy(app.garden, garden, sizeof(app.garden));
-    set_status(!full, "Đã thêm %d thiết bị vào vườn %s%s", added, garden,
+    set_status(!full, "Đã thêm %d thiết bị vào vườn %s%s", added, several ? "theo tên trên server" : garden,
                full ? ", số còn lại không thêm được vì danh sách đã đầy" : "");
     return NULL;
 }
@@ -451,18 +473,18 @@ void dialog_scan(void){
     gtk_grid_attach(GTK_GRID(grid), bar, 0, 0, 2, 1);
 
     s->list = gtk_list_store_new(N_COLS, G_TYPE_BOOLEAN, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
-                                 G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
+                                 G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
     GtkWidget *view = gtk_tree_view_new_with_model(GTK_TREE_MODEL(s->list));
     GtkCellRenderer *toggle = gtk_cell_renderer_toggle_new();
     g_signal_connect(toggle, "toggled", G_CALLBACK(on_pick), s);
     gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(view), -1, "Chọn", toggle, "active", COL_PICK, NULL);
-    static const char *const titles[] = { "ID", "Loại", "Địa chỉ", "Nguồn", "Trong vườn" };
-    for (int i = 0; i < 5; i++)
+    static const char *const titles[] = { "ID", "Loại", "Địa chỉ", "Nguồn", "Vườn trên server", "Đã lưu trong vườn" };
+    for (int i = 0; i < 6; i++)
         gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(view), -1, titles[i],
                                                     gtk_cell_renderer_text_new(), "text", COL_ID + i, NULL);
     GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_IN);
-    gtk_widget_set_size_request(sw, 640, 260);
+    gtk_widget_set_size_request(sw, 760, 260);
     gtk_widget_set_vexpand(sw, TRUE);
     gtk_container_add(GTK_CONTAINER(sw), view);
     gtk_grid_attach(GTK_GRID(grid), sw, 0, 1, 2, 1);
@@ -471,7 +493,7 @@ void dialog_scan(void){
     gtk_grid_attach(GTK_GRID(grid), s->note, 0, 2, 2, 1);
     s->garden = garden_combo(TRUE, app.garden);
     gtk_widget_set_hexpand(s->garden, TRUE);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(s->garden))), "Chọn hoặc nhập tên vườn mới");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(s->garden))), "Để trống = dùng tên vườn trên server");
     gtk_entry_set_activates_default(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(s->garden))), TRUE);
     gtk_grid_attach(GTK_GRID(grid), make_label("Thêm vào vườn", NULL), 0, 3, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), s->garden, 1, 3, 1, 1);

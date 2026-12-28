@@ -195,6 +195,7 @@ void dev_init(Device *d, DevType type, const char *id, const char *password, int
     snprintf(d->id, sizeof(d->id), "%s", id);
     snprintf(d->password, sizeof(d->password), "%s", password);
     d->port = port;
+    d->plot = &g_plots[0];
     d->power = 1;
     d->listen_fd = -1;
     d->last_record_at = -1;

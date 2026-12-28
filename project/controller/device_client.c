@@ -115,15 +115,23 @@ int scan_collect(int s, Found *found, int max, int timeout_ms){
         msg[n] = '\0';
 
         Found f;
-        if (sscanf(msg, "DEVICE %31s %15s %d %7s", f.id, f.type, &f.port, f.power) != 4) continue;
+        f.garden[0] = '\0';
+        if (sscanf(msg, "DEVICE %31s %15s %d %7s %31s", f.id, f.type, &f.port, f.power, f.garden) < 4) continue;
+        if (strcmp(f.garden, "-") == 0 || strchr(f.garden, '|')) f.garden[0] = '\0';
         inet_ntop(AF_INET, &from.sin_addr, f.ip, sizeof(f.ip));
         int dup = 0;
         for (int i = 0; i < nf; i++)
-            if (strcmp(found[i].id, f.id) == 0) dup = 1;
+            if (strcmp(found[i].id, f.id) == 0 && strcmp(found[i].ip, f.ip) == 0 && found[i].port == f.port) dup = 1;
         if (!dup && nf < max) found[nf++] = f;
     }
     close(s);
     return nf;
+}
+
+int scan_same_device(const Found *found, int n, int i, const char *garden){
+    for (int k = 0; k < n; k++)
+        if (k != i && strcmp(found[k].id, found[i].id) == 0) return 0;
+    return found[i].garden[0] == '\0' || strcmp(found[i].garden, garden) == 0;
 }
 
 /* ===================== App ID ===================== */

@@ -13,7 +13,10 @@
 #define LOG_LINE 256
 #define MAX_LOG_LINES 200
 
-Environment g_env = { 55.0, 35.0, 30.0, 32.0 };
+#define ENV_DEFAULT { 55.0, 35.0, 30.0, 32.0 }
+
+Plot g_plots[MAX_PLOTS] = { { "", ENV_DEFAULT } };
+int g_nplots = 1;
 long g_sim_min = 0;
 int g_start_tod = 0;
 
@@ -78,37 +81,45 @@ static double clamp(double x, double lo, double hi){
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
+void plot_init(Plot *p, const char *name){
+    snprintf(p->name, sizeof(p->name), "%s", name);
+    p->env = (Environment)ENV_DEFAULT;
+}
+
 /* Moi phut mo phong: dat mat nuoc va cay hap thu dinh duong */
-void env_tick(void){
-    g_env.humidity = clamp(g_env.humidity - 0.08 + noise(0.03), 0, 100);
-    g_env.n = clamp(g_env.n - 0.03 + noise(0.01), 0, 1000);
-    g_env.p = clamp(g_env.p - 0.02 + noise(0.01), 0, 1000);
-    g_env.k = clamp(g_env.k - 0.025 + noise(0.01), 0, 1000);
+void env_tick(Environment *env){
+    env->humidity = clamp(env->humidity - 0.08 + noise(0.03), 0, 100);
+    env->n = clamp(env->n - 0.03 + noise(0.01), 0, 1000);
+    env->p = clamp(env->p - 0.02 + noise(0.01), 0, 1000);
+    env->k = clamp(env->k - 0.025 + noise(0.01), 0, 1000);
 }
 
 static void take_reading(Device *d){
-    d->last_reading = g_env;
+    Environment *env = &d->plot->env;
+    d->last_reading = *env;
     d->last_record_at = g_sim_min;
     dev_log(d, "Ghi nhan: do am=%.1f%% N=%.1f P=%.1f K=%.1f (mg/kg)",
-            g_env.humidity, g_env.n, g_env.p, g_env.k);
+            env->humidity, env->n, env->p, env->k);
 }
 
 static void do_water(Device *d, double liters, const char *reason){
-    double before = g_env.humidity;
-    g_env.humidity = clamp(g_env.humidity + liters * WATER_EFFECT, 0, 100);
+    Environment *env = &d->plot->env;
+    double before = env->humidity;
+    env->humidity = clamp(env->humidity + liters * WATER_EFFECT, 0, 100);
     d->total_water += liters;
-    dev_log(d, "Tuoi %.1f lit nuoc (%s). Do am %.1f%% -> %.1f%%", liters, reason, before, g_env.humidity);
+    dev_log(d, "Tuoi %.1f lit nuoc (%s). Do am %.1f%% -> %.1f%%", liters, reason, before, env->humidity);
 }
 
 static void do_fertilize(Device *d, double liters, const char *reason){
+    Environment *env = &d->plot->env;
     double grams = d->conc * liters;
-    g_env.n += grams * FERT_EFFECT;
-    g_env.p += grams * FERT_EFFECT;
-    g_env.k += grams * FERT_EFFECT;
-    g_env.humidity = clamp(g_env.humidity + liters * WATER_EFFECT, 0, 100);
+    env->n += grams * FERT_EFFECT;
+    env->p += grams * FERT_EFFECT;
+    env->k += grams * FERT_EFFECT;
+    env->humidity = clamp(env->humidity + liters * WATER_EFFECT, 0, 100);
     d->total_fert += grams;
     dev_log(d, "Bon %.1f g phan NPK hoa vao %.1f lit nuoc (%s). N=%.1f P=%.1f K=%.1f",
-            grams, liters, reason, g_env.n, g_env.p, g_env.k);
+            grams, liters, reason, env->n, env->p, env->k);
 }
 
 static int in_light_slot(const Device *d, int tod){
@@ -131,6 +142,7 @@ static void update_light(Device *d){
 
 /* Goi moi phut mo phong cho tung thiet bi */
 void dev_tick(Device *d){
+    Environment *env = &d->plot->env;
     int tod = sim_tod();
     char reason[128], hm[8];
 
@@ -153,25 +165,25 @@ void dev_tick(Device *d){
         for (int i = 0; i < d->n_water_times; i++) {
             if (d->water_times[i] != tod) continue;
             dev_fmt_hm(tod, hm);
-            if (g_env.humidity <= d->hmax) {
+            if (env->humidity <= d->hmax) {
                 snprintf(reason, sizeof(reason), "lich tuoi %s", hm);
                 do_water(d, d->water_vol, reason);
             } else {
-                dev_log(d, "Bo qua lich tuoi %s: do am %.1f%% vuot Hmax %g%%", hm, g_env.humidity, d->hmax);
+                dev_log(d, "Bo qua lich tuoi %s: do am %.1f%% vuot Hmax %g%%", hm, env->humidity, d->hmax);
             }
         }
         // Co che 2: tuoi khi do am duoi Hmin
-        if (g_env.humidity < d->hmin && g_sim_min - d->last_auto >= AUTO_COOLDOWN) {
-            snprintf(reason, sizeof(reason), "do am %.1f%% < Hmin %g%%", g_env.humidity, d->hmin);
+        if (env->humidity < d->hmin && g_sim_min - d->last_auto >= AUTO_COOLDOWN) {
+            snprintf(reason, sizeof(reason), "do am %.1f%% < Hmin %g%%", env->humidity, d->hmin);
             do_water(d, d->water_vol, reason);
             d->last_auto = g_sim_min;
         }
         break;
     case DEV_FERTILIZER:
-        if ((g_env.n < d->nmin || g_env.p < d->pmin || g_env.k < d->kmin) &&
+        if ((env->n < d->nmin || env->p < d->pmin || env->k < d->kmin) &&
             g_sim_min - d->last_auto >= AUTO_COOLDOWN) {
             snprintf(reason, sizeof(reason), "dinh duong duoi nguong: N=%.1f/%g P=%.1f/%g K=%.1f/%g",
-                     g_env.n, d->nmin, g_env.p, d->pmin, g_env.k, d->kmin);
+                     env->n, d->nmin, env->p, d->pmin, env->k, d->kmin);
             do_fertilize(d, d->fert_vol, reason);
             d->last_auto = g_sim_min;
         }
@@ -221,6 +233,7 @@ static Session *new_session(Device *d, const char *app_id){
 /* ===================== Xu ly lenh ===================== */
 
 static void send_info(Device *d, int fd){
+    Environment *env = &d->plot->env;
     char buf[1024], params[512], hm[8];
     dev_fmt_hm(sim_tod(), hm);
     dev_format_params(d, params, sizeof(params));
@@ -240,11 +253,11 @@ static void send_info(Device *d, int fd){
         }
         break;
     case DEV_PUMP:
-        snprintf(buf + len, sizeof(buf) - len, " humidity=%.1f total_water=%.1f", g_env.humidity, d->total_water);
+        snprintf(buf + len, sizeof(buf) - len, " humidity=%.1f total_water=%.1f", env->humidity, d->total_water);
         break;
     case DEV_FERTILIZER:
         snprintf(buf + len, sizeof(buf) - len, " n=%.1f p=%.1f k=%.1f total_fert=%.1f",
-                 g_env.n, g_env.p, g_env.k, d->total_fert);
+                 env->n, env->p, env->k, d->total_fert);
         break;
     case DEV_LIGHT:
         snprintf(buf + len, sizeof(buf) - len, " light=%s manual_min=%ld energy_wh=%.1f",
@@ -333,6 +346,7 @@ static void cmd_set(Device *d, int fd, char **save, const Session *s){
 }
 
 static void cmd_run(Device *d, int fd, const char *arg, const Session *s){
+    Environment *env = &d->plot->env;
     char reason[128];
     double x;
     if (!d->power) {
@@ -354,7 +368,7 @@ static void cmd_run(Device *d, int fd, const char *arg, const Session *s){
             return;
         }
         do_water(d, x, reason);
-        send_linef(fd, "%d Da tuoi %.1f lit. Do am hien tai %.1f%%", RC_OK, x, g_env.humidity);
+        send_linef(fd, "%d Da tuoi %.1f lit. Do am hien tai %.1f%%", RC_OK, x, env->humidity);
         break;
     case DEV_FERTILIZER:
         x = d->fert_vol;
@@ -364,7 +378,7 @@ static void cmd_run(Device *d, int fd, const char *arg, const Session *s){
         }
         do_fertilize(d, x, reason);
         send_linef(fd, "%d Da bon %.1f g phan. N=%.1f P=%.1f K=%.1f", RC_OK,
-                   d->conc * x, g_env.n, g_env.p, g_env.k);
+                   d->conc * x, env->n, env->p, env->k);
         break;
     case DEV_LIGHT:
         if (arg == NULL || dev_parse_num(arg, &x, 0, 1440) < 0) {

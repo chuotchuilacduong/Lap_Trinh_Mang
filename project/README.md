@@ -2,7 +2,7 @@
 
 Các chương trình C dùng socket POSIX, chạy trên Linux hoặc WSL:
 
-- **`garden_sim`**: mô phỏng một vườn, gồm môi trường đất (độ ẩm, N, P, K) và các thiết bị: cảm biến, bơm tưới, bón phân NPK, đèn quang hợp. Mỗi thiết bị có ID, mật khẩu và cổng TCP riêng.
+- **`garden_sim`**: mô phỏng một hoặc nhiều vườn. Mỗi vườn có mảnh đất riêng (độ ẩm, N, P, K) và các thiết bị: cảm biến, bơm tưới, bón phân NPK, đèn quang hợp. Mỗi thiết bị có ID, mật khẩu và cổng TCP riêng.
 - **`controller`**: ứng dụng điều khiển dạng menu. Mỗi bản cài có App ID ngẫu nhiên, dùng để quản lý vườn, quét, kết nối và điều khiển thiết bị.
 - **`controller_gui`**: ứng dụng điều khiển có giao diện đồ họa (GTK 3), cùng chức năng, giao thức và dữ liệu với `controller`.
 
@@ -18,8 +18,8 @@ Khóa bảo vệ các controller cùng dùng cơ chế này trên hệ thống f
 
 ### Tiếp tục phiên mô phỏng
 
-`garden_sim` tạo `state/<ID nhỏ nhất của vườn>.session` khi chưa có file. File
-giữ đồng hồ, môi trường đất, số đo gần nhất, lượng nước và phân đã dùng, điện
+`garden_sim` tạo `state/<ID nhỏ nhất trong cấu hình>.session` khi chưa có file. File
+giữ đồng hồ, đất của từng vườn, số đo gần nhất, lượng nước và phân đã dùng, điện
 năng và thời gian bật đèn thủ công. Simulator ghi bản mới khoảng mỗi 5 giây
 và khi thoát bằng Ctrl+C hoặc SIGTERM. Nếu tiến trình bị dừng đột ngột, lần
 chạy sau tiếp tục từ bản ghi gần nhất. Thời gian tắt không làm đồng hồ mô
@@ -33,7 +33,8 @@ phiên chạy để chỉ một tiến trình được ghi trạng thái của I
 thư mục `state/`.
 
 Chạy lại trong cùng thư mục với cùng tập ID và loại thiết bị để phục hồi
-phiên. Thay đổi tập thiết bị bắt đầu phép mô phỏng mới, thiết lập của các
+phiên. File phiên của bản cũ (một mảnh đất chung) vẫn đọc được. Nếu chỉ có một
+vườn thì đổi tên vườn vẫn giữ phiên. Thay đổi tập thiết bị hoặc tập vườn bắt đầu phép mô phỏng mới, thiết lập của các
 thiết bị đã có vẫn được đọc từ file `.state`.
 
 ## Chạy
@@ -44,6 +45,9 @@ make
 ./bin/controller                       # -b <địa chỉ broadcast>, -p <cổng quét>, -d <thư mục dữ liệu>
 ```
 
+- **Khai báo vườn** trong file cấu hình bằng dòng `garden <tên>`, tên không dấu cách. Các thiết bị phía dưới thuộc vườn đó và dùng chung một mảnh đất. `config/two_gardens.conf` là ví dụ một server có hai vườn.
+- **Tên vườn hiện cho mọi người khi quét.** Client dùng luôn tên này khi thêm thiết bị, hoặc chọn vườn khác.
+- **Nhiều máy chạy server cùng mạng:** đặt ID thiết bị khác nhau trên mỗi máy, vì client nhận ra thiết bị đã lưu qua ID.
 - **Mật khẩu thiết bị:** vườn 1 là `123456`, vườn 2 là `abcdef`.
 - **Muốn có app thứ hai** (App ID khác): chạy `./bin/controller -d data2`.
 - **Dữ liệu sinh ra khi chạy** (xoá bằng `make reset-data`):
@@ -63,7 +67,7 @@ make gui
 
 `make` không build phần này, nên `garden_sim` và `controller` vẫn build được khi máy không có GTK. Trên WSL cần WSLg (Windows 11) để hiện cửa sổ.
 
-1. Bấm **Quét thiết bị**, chọn thiết bị, nhập tên vườn rồi bấm **Thêm vào vườn**.
+1. Bấm **Quét thiết bị**, chọn thiết bị rồi bấm **Thêm vào vườn**. Để trống ô vườn thì dùng tên vườn trên server.
 2. Chọn thiết bị, nhập mật khẩu và bấm **Kết nối**.
 3. Dùng các tab **Thông tin**, **Điều khiển**, **Thông số**, **Nhật ký**; nút gạt ở mỗi dòng để bật/tắt; nút menu để đổi mật khẩu, chuyển vườn hoặc xóa thiết bị.
 
@@ -101,7 +105,7 @@ Với tốc độ mặc định, một ngày mô phỏng chỉ khoảng 2,4 phú
 Mỗi thông điệp là một dòng văn bản kết thúc bằng `\r\n`. Phản hồi có dạng `<mã> <nội dung>`.
 
 ```
-UDP 9999   SCAN <app_id>                  -> DEVICE <id> <SENSOR|PUMP|FERTILIZER|LIGHT> <tcp_port> <ON|OFF>
+UDP 9999   SCAN <app_id>                  -> DEVICE <id> <SENSOR|PUMP|FERTILIZER|LIGHT> <tcp_port> <ON|OFF> <vườn, hoặc ->
 TCP        CONNECT <app_id> <password>    -> 200 <token> <id> <type>
            CHPASS  <token> <cũ> <mới>     -> 200
            POWER   <token> ON|OFF         -> 200
@@ -135,6 +139,7 @@ Mã lỗi:
 
 ```bash
 make test              # unit test + độ phủ (thất bại nếu < 90%)
+make coverage-html     # như make test, thêm báo cáo LCOV dạng HTML (cần: sudo apt install lcov)
 make test-integration  # test tích hợp Python, chạy binary thật
 make load-test         # test chịu tải
 ```
@@ -149,16 +154,26 @@ make load-test         # test chịu tải
 | `net.c` | 96,5% |
 | `device.c` | 97,9% |
 | `device_settings.c` | 97,0% |
-| `sim_session.c` | 97,5% |
-| `garden_sim.c` | 93,4% |
+| `sim_session.c` | 99,0% |
+| `garden_sim.c` | 94,0% |
 | `garden_store.c` | 93,8% |
-| `controller.c` | 92,8% |
+| `controller.c` | 93,4% |
 | `device_menu.c` | 100% |
 | `garden_menu.c` | 100% |
-| `device_client.c` | 96,0% |
-| **Tổng** | **96,6%** |
+| `device_client.c` | 96,3% |
+| **Tổng** | **96,8%** |
 
 `controller_gui` chưa có test tự động; phần dùng chung với `controller` (`device_client.c`, `garden_store.c`) nằm trong các test trên.
+
+Báo cáo HTML nằm ở `build/coverage-html/index.html`, gồm độ phủ dòng, hàm và nhánh:
+
+| Đại lượng | Đã chạy | Tổng | Tỷ lệ |
+|---|---|---|---|
+| Dòng thực thi | 1.730 | 1.787 | 96,8% |
+| Hàm | 132 | 132 | 100% |
+| Nhánh | 1.255 | 1.486 | 84,5% |
+
+Phạm vi đo gồm server, `controller` dòng lệnh và phần dùng chung, không gồm `gui/`.
 
 **Chịu tải.** Đo trên WSL2 qua localhost, chạy `run_load_test.sh -c 500 -r 400 -k 950`:
 
@@ -184,6 +199,6 @@ common/      protocol.h, net.c/h, atomic_file.c/h
 device/      garden_sim.c, device.c/h, device_settings.c/h, sim_session.c/h
 controller/  controller.c, controller_ui.h, device_client.c/h, device_menu.c/h, garden_menu.c, garden_store.c/h
 gui/         gui_main.c, gui_task.c, gui_detail.c, gui_dialogs.c, gui.h
-config/      garden1.conf, garden2.conf
+config/      garden1.conf, garden2.conf, two_gardens.conf
 tests/       unit/, load/, test_*.py, coverage_report.py
 ```

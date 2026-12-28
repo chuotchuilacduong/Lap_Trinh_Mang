@@ -6,7 +6,8 @@
  *
  * UDP (quet thiet bi, cong DEFAULT_SCAN_PORT):
  *   App -> broadcast : SCAN <app_id>
- *   Thiet bi -> App  : DEVICE <device_id> <type> <tcp_port> <ON|OFF>
+ *   Thiet bi -> App  : DEVICE <device_id> <type> <tcp_port> <ON|OFF> <garden>
+ *     garden: ten vuon trong cau hinh cua server, "-" neu khong dat ten (ban cu khong gui truong nay)
  *
  * TCP (moi thiet bi lang nghe tren cong rieng):
  *   CONNECT <app_id> <password>      -> 200 <token> <device_id> <type>

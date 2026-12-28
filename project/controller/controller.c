@@ -152,6 +152,20 @@ int do_connect(CDevice *d){
 
 /* ===================== Quet thiet bi ===================== */
 
+/* Vuon de them thiet bi: mac dinh la vuon do server khai bao, tao moi neu chua co */
+static Garden *garden_for(const Found *f){
+    if (f->garden[0]) {
+        printf("Thiet bi thuoc vuon %s tren server.\n", f->garden);
+        if (read_int("Them vao vuon nay? (Enter = dong y, 0 = chon vuon khac): ", 1) == 1) {
+            Garden *g = store_find_garden(f->garden);
+            if (g == NULL) g = store_add_garden(f->garden, "");
+            if (g == NULL) printf("Danh sach vuon da day\n");
+            return g;
+        }
+    }
+    return choose_garden(1);
+}
+
 static void menu_scan(void){
     int s = scan_open(g_bcast, g_scan_port, g_app_id);
     if (s < 0) {
@@ -169,15 +183,20 @@ static void menu_scan(void){
         return;
     }
     printf("\nTim thay %d thiet bi:\n", nf);
-    printf("%-4s %-12s %-11s %-22s %-6s %s\n", "STT", "ID", "Loai", "Dia chi", "Nguon", "Trong vuon");
+    printf("%-4s %-12s %-11s %-22s %-6s %-16s %s\n", "STT", "ID", "Loai", "Dia chi", "Nguon", "Vuon tren server", "Da luu trong vuon");
     for (int i = 0; i < nf; i++) {
         char addr[80];
         snprintf(addr, sizeof(addr), "%s:%d", found[i].ip, found[i].port);
         CDevice *known = store_find_device(found[i].id);
-        printf("%-4d %-12s %-11s %-22s %-6s %s\n", i + 1, found[i].id, found[i].type, addr, found[i].power,
-               known ? known->garden : "(moi)");
+        printf("%-4d %-12s %-11s %-22s %-6s %-16s %s\n", i + 1, found[i].id, found[i].type, addr, found[i].power,
+               found[i].garden[0] ? found[i].garden : "-", known ? known->garden : "(moi)");
         // Cap nhat dia chi neu thiet bi da biet doi IP/cong
         if (known && (strcmp(known->ip, found[i].ip) != 0 || known->port != found[i].port)) {
+            if (!scan_same_device(found, nf, i, known->garden)) {
+                printf("     Trung ID voi %s:%d da luu trong vuon %s: giu dia chi cu. Neu dung la thiet bi nay, hay them lai.\n",
+                       known->ip, known->port, known->garden);
+                continue;
+            }
             store_add_device(known->garden, known->id, found[i].type, found[i].ip, found[i].port);
             save_store_checked();
         }
@@ -190,9 +209,9 @@ static void menu_scan(void){
             printf("So thu tu khong hop le\n");
             continue;
         }
-        Garden *g = choose_garden(1);
-        if (g == NULL) continue;
         Found *f = &found[k - 1];
+        Garden *g = garden_for(f);
+        if (g == NULL) continue;
         if (store_add_device(g->name, f->id, f->type, f->ip, f->port) == NULL) {
             printf("Danh sach thiet bi da day\n");
             continue;

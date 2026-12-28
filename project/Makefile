@@ -70,6 +70,25 @@ test: $(addprefix $(COV)/,$(UNIT_TESTS)) $(COV)/garden_sim
 	bash tests/run_unit_tests.sh $(COV) $(UNIT_TESTS)
 	$(PYTHON) tests/coverage_report.py $(COV) --min 90
 
+# Bao cao HTML (dong, ham, nhanh) tu so lieu cua `make test`. Can: sudo apt install lcov
+# Pham vi: server, controller dong lenh va phan dung chung; gui/ chua co unit test nen khong tinh.
+LCOV ?= lcov
+GENHTML ?= genhtml
+COV_HTML = build/coverage-html
+
+check-lcov:
+	@command -v $(LCOV) >/dev/null || { echo "Thieu LCOV. Cai dat: sudo apt install lcov"; exit 1; }
+
+coverage-html: check-lcov test
+	$(LCOV) --quiet --capture --directory $(COV) --base-directory . --rc branch_coverage=1 \
+		--include '$(CURDIR)/common/*' --include '$(CURDIR)/device/*' --include '$(CURDIR)/controller/*' \
+		--output-file $(COV)/coverage.info
+	rm -rf $(COV_HTML)
+	$(GENHTML) --quiet --rc branch_coverage=1 --prefix $(CURDIR) --title "Vuon cay tu dong - Unit tests" \
+		--output-directory $(COV_HTML) $(COV)/coverage.info
+	$(LCOV) --summary $(COV)/coverage.info --rc branch_coverage=1
+	@echo "==> Mo $(COV_HTML)/index.html"
+
 # ===================== Kiem thu chiu tai =====================
 $(BIN)/load_test: tests/load/load_test.c common/net.c $(HEADERS) | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) -lpthread -lm
@@ -84,4 +103,4 @@ clean:
 reset-data:
 	rm -rf state logs data
 
-.PHONY: all gui test test-integration load-test clean reset-data
+.PHONY: all gui test test-integration check-lcov coverage-html load-test clean reset-data

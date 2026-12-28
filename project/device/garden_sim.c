@@ -1,6 +1,8 @@
 /*
- * Chuong trinh mo phong cac cam bien va thiet bi trong 1 vuon cay.
+ * Chuong trinh mo phong cac cam bien va thiet bi trong vuon cay.
  *
+ * - File cau hinh khai bao vuon bang dong "garden <ten>"; cac thiet bi phia duoi thuoc vuon do
+ *   va dung chung 1 manh dat. Moi vuon co manh dat rieng.
  * - Moi thiet bi co ID duy nhat, mat khau va cong TCP rieng.
  * - Tat ca thiet bi cung nghe thong diep quet (UDP) tren cong scan_port.
  * - Vao/ra socket dung poll(): 1 tien trinh, 1 luong phuc vu dong thoi
@@ -50,19 +52,46 @@ static void on_signal(int sig){
     running = 0;
 }
 
+/* Chon vuon cho cac thiet bi khai bao tiep theo. Tra ve NULL neu qua nhieu vuon */
+static Plot *select_plot(const char *name){
+    for (int i = 0; i < g_nplots; i++)
+        if (strcmp(g_plots[i].name, name) == 0) return &g_plots[i];
+    if (n_devices == 0 && g_plots[0].name[0] == '\0') {   // chua ai dung vuon khong ten
+        plot_init(&g_plots[0], name);
+        return &g_plots[0];
+    }
+    if (g_nplots >= MAX_PLOTS) return NULL;
+    plot_init(&g_plots[g_nplots], name);
+    return &g_plots[g_nplots++];
+}
+
 static int load_config(const char *path){
     FILE *f = fopen(path, "r");
     if (f == NULL) {
         perror(path);
         return -1;
     }
-    char line[256], type[32], id[32], pass[64];
+    char line[256], type[32], id[32], pass[64], extra[2];
     int port;
+    plot_init(&g_plots[0], "");
+    g_nplots = 1;
+    Plot *plot = &g_plots[0];
     while (fgets(line, sizeof(line), f)) {
         char *p = line + strspn(line, " \t");
         if (*p == '#' || *p == '\n' || *p == '\0') continue;
         if (sscanf(p, "speed %d", &speed) == 1) continue;
         if (sscanf(p, "scan_port %d", &scan_port) == 1) continue;
+        if (strncmp(p, "garden", 6) == 0 && strchr(" \t\r\n", p[6])) {
+            // extra: ten co dau cach hoac dai qua 31 byte
+            int fields = sscanf(p + 6, "%31s %1s", id, extra);
+            plot = fields == 1 && strcmp(id, "-") != 0 && !strchr(id, '|') ? select_plot(id) : NULL;
+            if (plot == NULL) {
+                fprintf(stderr, "Ten vuon khong hop le hoac qua nhieu vuon: %s", p);
+                fclose(f);
+                return -1;
+            }
+            continue;
+        }
         if (sscanf(p, "%31s %31s %63s %d", type, id, pass, &port) != 4) {
             fprintf(stderr, "Bo qua dong cau hinh: %s", p);
             continue;
@@ -85,7 +114,8 @@ static int load_config(const char *path){
                 return -1;
             }
         }
-        dev_init(&devices[n_devices++], t, id, pass, port);
+        dev_init(&devices[n_devices], t, id, pass, port);
+        devices[n_devices++].plot = plot;
     }
     fclose(f);
     return n_devices > 0 ? 0 : -1;
@@ -123,8 +153,9 @@ static void handle_scan(int udp){
     printf("Nhan yeu cau quet tu app %s (%s:%d)\n", app, inet_ntoa(from.sin_addr), ntohs(from.sin_port));
     for (int i = 0; i < n_devices; i++) {
         Device *d = &devices[i];
-        int len = snprintf(reply, sizeof(reply), "DEVICE %s %s %d %s\r\n",
-                           d->id, dev_type_name(d->type), d->port, d->power ? "ON" : "OFF");
+        int len = snprintf(reply, sizeof(reply), "DEVICE %s %s %d %s %s\r\n",
+                           d->id, dev_type_name(d->type), d->port, d->power ? "ON" : "OFF",
+                           d->plot->name[0] ? d->plot->name : "-");
         sendto(udp, reply, len, 0, (struct sockaddr *)&from, flen);
     }
 }
@@ -267,7 +298,7 @@ int main(int argc, char *argv[]){
     for (int i = 0; i < n_devices; i++) {
         Device *d = &devices[i];
         dev_open_log(d);
-        printf("Thiet bi %-10s loai %-10s cong TCP %d (%s)\n",
+        printf("Vuon %-12s thiet bi %-10s loai %-10s cong TCP %d (%s)\n", d->plot->name[0] ? d->plot->name : "-",
                d->id, dev_type_name(d->type), d->port, d->power ? "BAT" : "TAT");
         dev_log(d, "Khoi dong thiet bi");
     }
@@ -310,7 +341,7 @@ int main(int argc, char *argv[]){
         long target = initial_minute + elapsed * speed / 1000;
         while (g_sim_min < target) {
             g_sim_min++;
-            env_tick();
+            for (int i = 0; i < g_nplots; i++) env_tick(&g_plots[i].env);
             for (int i = 0; i < n_devices; i++) dev_tick(&devices[i]);
         }
         if (ready > 0) {

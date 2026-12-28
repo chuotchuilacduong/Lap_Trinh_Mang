@@ -18,7 +18,7 @@ static int last_ret;
 static void reset_world(void){
     g_sim_min = 0;
     g_start_tod = 0;
-    g_env = (Environment){ 55.0, 35.0, 30.0, 32.0 };
+    g_plots[0].env = (Environment){ 55.0, 35.0, 30.0, 32.0 };
     sb_init(&rsb);
 }
 
@@ -378,20 +378,20 @@ static void test_run_each_type(void){
     CHECK_INT(cmd(&d, "RUN %s abc", tok), RC_BAD_REQUEST);
     CHECK_INT(cmd(&d, "RUN %s 0", tok), RC_BAD_REQUEST);
     CHECK_INT(cmd(&d, "RUN %s 2", tok), RC_OK);
-    CHECK(g_env.humidity == 58.0);
+    CHECK(g_plots[0].env.humidity == 58.0);
     CHECK_INT(cmd(&d, "RUN %s", tok), RC_OK);                 // mac dinh V = 10 lit
-    CHECK(g_env.humidity == 73.0);
+    CHECK(g_plots[0].env.humidity == 73.0);
     CHECK(d.total_water == 12.0);
-    g_env.humidity = 99;
+    g_plots[0].env.humidity = 99;
     CHECK_INT(cmd(&d, "RUN %s 10", tok), RC_OK);
-    CHECK(g_env.humidity == 100.0);                           // khong vuot 100%
+    CHECK(g_plots[0].env.humidity == 100.0);                           // khong vuot 100%
 
     make(&d, DEV_FERTILIZER, "RUN-F");
     login(&d, "A", tok);
     CHECK_INT(cmd(&d, "RUN %s x", tok), RC_BAD_REQUEST);
     CHECK_INT(cmd(&d, "RUN %s", tok), RC_OK);                 // 2 g/l x 5 l = 10 g
     CHECK(d.total_fert == 10.0);
-    CHECK(g_env.n == 40.0);
+    CHECK(g_plots[0].env.n == 40.0);
     CHECK_INT(cmd(&d, "RUN %s 1", tok), RC_OK);
     CHECK(d.total_fert == 12.0);
 
@@ -466,12 +466,12 @@ static void test_log(void){
 
 static void test_env_tick(void){
     reset_world();
-    for (int i = 0; i < 100; i++) env_tick();
-    CHECK(g_env.humidity < 55.0 && g_env.humidity > 40.0);
-    CHECK(g_env.n < 35.0);
-    g_env = (Environment){ 0, 0, 0, 0 };
-    for (int i = 0; i < 10; i++) env_tick();
-    CHECK(g_env.humidity >= 0 && g_env.n >= 0 && g_env.p >= 0 && g_env.k >= 0);
+    for (int i = 0; i < 100; i++) env_tick(&g_plots[0].env);
+    CHECK(g_plots[0].env.humidity < 55.0 && g_plots[0].env.humidity > 40.0);
+    CHECK(g_plots[0].env.n < 35.0);
+    g_plots[0].env = (Environment){ 0, 0, 0, 0 };
+    for (int i = 0; i < 10; i++) env_tick(&g_plots[0].env);
+    CHECK(g_plots[0].env.humidity >= 0 && g_plots[0].env.n >= 0 && g_plots[0].env.p >= 0 && g_plots[0].env.k >= 0);
 }
 
 static void test_tick_sensor(void){
@@ -498,27 +498,27 @@ static void test_tick_pump(void){
 
     // Lich tuoi 06:00, do am <= Hmax -> tuoi
     g_sim_min = 6 * 60;
-    g_env.humidity = 50;
+    g_plots[0].env.humidity = 50;
     dev_tick(&d);
     CHECK(d.total_water == 10);
-    CHECK(g_env.humidity == 65);
+    CHECK(g_plots[0].env.humidity == 65);
     CHECK(log_has(&d, "lich tuoi 06:00"));
 
     // Lich tuoi 17:00, do am > Hmax -> bo qua
     g_sim_min = 17 * 60;
-    g_env.humidity = 80;
+    g_plots[0].env.humidity = 80;
     dev_tick(&d);
     CHECK(d.total_water == 10);
     CHECK(log_has(&d, "Bo qua lich tuoi 17:00"));
 
     // Do am < Hmin -> tuoi tu dong, sau do cho het thoi gian chong lap
     g_sim_min = 500;
-    g_env.humidity = 20;
+    g_plots[0].env.humidity = 20;
     dev_tick(&d);
     CHECK(d.total_water == 20);
     CHECK(log_has(&d, "< Hmin 30%"));
     g_sim_min = 505;
-    g_env.humidity = 20;
+    g_plots[0].env.humidity = 20;
     dev_tick(&d);
     CHECK(d.total_water == 20);
     g_sim_min = 515;
@@ -528,7 +528,7 @@ static void test_tick_pump(void){
     // Thiet bi tat: khong tuoi
     d.power = 0;
     g_sim_min = 600;
-    g_env.humidity = 5;
+    g_plots[0].env.humidity = 5;
     dev_tick(&d);
     CHECK(d.total_water == 30);
 }
@@ -540,10 +540,10 @@ static void test_tick_fertilizer(void){
     dev_tick(&d);
     CHECK(d.total_fert == 0);                                  // du dinh duong
 
-    g_env.k = 10;                                              // K < Kmin
+    g_plots[0].env.k = 10;                                              // K < Kmin
     dev_tick(&d);
     CHECK(d.total_fert == 10);
-    CHECK(g_env.k == 15);
+    CHECK(g_plots[0].env.k == 15);
     CHECK(log_has(&d, "dinh duong duoi nguong"));
 
     g_sim_min = 105;
@@ -598,6 +598,25 @@ static void test_tick_light(void){
     CHECK_INT(d.light_state, 0);
 }
 
+static void test_gardens_have_separate_soil(void){
+    reset_world();
+    Device pump, sensor;
+    dev_init(&pump, DEV_PUMP, "SOIL-P", "pw", 1);
+    dev_init(&sensor, DEV_SENSOR, "SOIL-S", "pw", 2);
+    plot_init(&g_plots[1], "Khac");
+    sensor.plot = &g_plots[1];
+    char tok[40];
+    login(&pump, "A", tok);
+    CHECK_INT(cmd(&pump, "RUN %s 10", tok), RC_OK);
+    CHECK(g_plots[0].env.humidity == 70.0);
+    CHECK(g_plots[1].env.humidity == 55.0);             // tuoi vuon nay, vuon kia khong am len
+    login(&sensor, "A", tok);
+    CHECK_INT(cmd(&sensor, "RUN %s", tok), RC_OK);
+    CHECK_HAS(resp, "Do am=55.0%");
+    env_tick(&g_plots[1].env);
+    CHECK(g_plots[1].env.humidity < 55.0 && g_plots[0].env.humidity == 70.0);
+}
+
 int main(void){
     fprintf(stderr, "== test_device ==\n");
     mkdir("logs", 0755);
@@ -625,5 +644,6 @@ int main(void){
     RUN_TEST(test_tick_pump);
     RUN_TEST(test_tick_fertilizer);
     RUN_TEST(test_tick_light);
+    RUN_TEST(test_gardens_have_separate_soil);
     return TEST_SUMMARY("test_device");
 }
