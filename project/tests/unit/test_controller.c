@@ -20,6 +20,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 
 /* Ham cua libgcov: ghi so lieu do phu truoc khi _exit */
@@ -766,6 +767,180 @@ static void test_main(void){
     CHECK_STR(g_data_dir, "cdata2");
 }
 
+/* ===================== Du lieu sai va tinh huong hiem ===================== */
+
+static void w_save(void){ ret_int = save_store_checked(); }
+static void w_table(void){ print_device_table("G2"); }
+
+static void test_save_messages(void){
+    setup_devices(0);
+    write_file("cdata/gardens.txt", "G|Khac|do controller khac ghi\n");
+    run_input("", w_save);
+    CHECK_INT(ret_int, -1);
+    CHECK_HAS(out, "da duoc controller khac thay doi");
+
+    CHECK_INT(store_load("cdata/gardens.txt"), 0);
+    int lock = open("cdata/gardens.txt.lock", O_RDWR);
+    CHECK_INT(flock(lock, LOCK_EX | LOCK_NB), 0);
+    run_input("", w_save);
+    CHECK_INT(ret_int, -1);
+    CHECK_HAS(out, "controller khac dang ghi du lieu");
+    close(lock);
+    run_input("", w_save);
+    CHECK_INT(ret_int, 0);
+}
+
+static void test_input_edges(void){
+    run_input("42", w_read_int);                                // het file, khong xuong dong
+    CHECK_INT(ret_int, 42);
+    run_input("3000000000\n", w_read_int);
+    CHECK_INT(ret_int, -1);
+    run_input("-3000000000\n", w_read_int);
+    CHECK_INT(ret_int, -1);
+
+    char text[200];
+    memset(text, 'a', sizeof(text));
+    strcpy(text + sizeof(ret_buf) - 1, "\r\n");                 // vua day bo dem, xuong dong kieu Windows
+    run_input(text, w_read_line);
+    CHECK_INT(ret_int, sizeof(ret_buf) - 1);
+    memset(text, 'a', sizeof(text));
+    text[sizeof(text) - 1] = '\0';                              // qua dai va het file
+    run_input(text, w_read_line);
+    CHECK_INT(ret_int, -1);
+    CHECK_HAS(out, "Du lieu nhap qua dai");
+
+    char s[] = "a=1 b=2 c=3";
+    KV kv[2];
+    CHECK_INT(parse_kv(s, kv, 2), 2);
+    CHECK_STR(kv_get(kv, 2, "c"), "?");
+}
+
+static void test_app_id_files(void){
+    char id[32];
+    CHECK_INT(mkdir("app-a", 0700), 0);
+    write_file("app-a/app_id", "");                             // file rong -> sinh ID moi
+    CHECK_INT(app_id_load("app-a", id, sizeof(id)), 0);
+    CHECK_INT(strlen(id), 12);
+    CHECK_INT(mkdir("app-b", 0700), 0);
+    CHECK_INT(mkdir("app-b/app_id", 0700), 0);                  // doc loi
+    CHECK_INT(app_id_load("app-b", id, sizeof(id)), -1);
+    CHECK_INT(mkdir("app-c", 0700), 0);
+    CHECK_INT(symlink("app_id", "app-c/app_id"), 0);            // khong mo duoc
+    CHECK_INT(app_id_load("app-c", id, sizeof(id)), -1);
+}
+
+static void test_scan_odd_replies(void){
+    g_ngardens = g_ndevices = 0;
+    store_add_garden("G1", "");
+    store_add_device("G1", "Z1", "PUMP", "127.0.0.9", 1);
+    const char *replies[] = { "", "DEVICE Z1 PUMP 1 ON\r\n", "DEVICE Z2 PUMP 2 ON a|b\r\n", NULL };
+    scan_fake(replies, "0\n");
+    CHECK_HAS(out, "Tim thay 2 thiet bi");
+    CHECK(strstr(out, "a|b") == NULL);                          // ten vuon sai khong duoc dung
+    CHECK_STR(store_find_device("Z1")->ip, "127.0.0.1");        // doi IP, cong giu nguyen
+
+    // Nhieu thiet bi hon suc chua cua danh sach quet
+    static char lines[MAX_FOUND + 5][40];
+    const char *many[MAX_FOUND + 6] = { NULL };
+    for (int i = 0; i < MAX_FOUND + 5; i++) {
+        snprintf(lines[i], sizeof(lines[i]), "DEVICE M%d PUMP %d ON\r\n", i, i + 1);
+        many[i] = lines[i];
+    }
+    scan_fake(many, "0\n");
+    CHECK_HAS(out, "Tim thay 64 thiet bi");
+}
+
+static void test_menu_input_edges(void){
+    char input[2600], longtext[1101];
+    memset(longtext, 'x', sizeof(longtext) - 1);
+    longtext[sizeof(longtext) - 1] = '\0';
+
+    setup_devices(1);
+    store_add_garden("G2", "Hue");
+    store_add_device("G2", "PUMP-G2", TYPE_PUMP, "127.0.0.1", P_CLOSED);
+    run_input("", w_table);                                     // chi in thiet bi cua G2
+    CHECK_HAS(out, "PUMP-G2");
+    CHECK(strstr(out, "SEN-T1") == NULL);
+
+    snprintf(input, sizeof(input), "2\nG5\n%.100s\n" "7\n1\n%s\n" "7\n1\nG1\n%s\n0\n", longtext, longtext, longtext);
+    run_input(input, menu_gardens);
+    CHECK_HAS(out, "Du lieu nhap qua dai");
+    CHECK(store_find_garden("G5") == NULL);
+    CHECK_STR(store_find_garden("G1")->location, "Ha Noi");
+
+    run_input("3\n1\n" "9\n1\n1\nY\n" "9\n9\n" "6\n2\nY\n" "0\n", menu_gardens);
+    CHECK_HAS(out, "=== Vuon G1 (Ha Noi) ===");
+    CHECK(strstr(out, "PUMP-G2") == NULL);                      // thiet bi cua vuon khac khong bi dong toi
+    CHECK_HAS(out, "Ket qua vuon G1: 4 thanh cong, 0 that bai, 0 bo qua / 4 thiet bi.");
+    CHECK_HAS(out, "Da xoa vuon G2");
+    CHECK(store_find_device("PUMP-G2") == NULL);
+
+    snprintf(input, sizeof(input), "2\n%.50s\n", longtext);
+    run_input(input, menu_direct_control);
+    CHECK_HAS(out, "Du lieu nhap qua dai");
+    CHECK(strstr(out, "Da tuoi") == NULL);
+    snprintf(input, sizeof(input), "3\n%.50s\n", longtext);
+    run_input(input, menu_direct_control);
+    CHECK(strstr(out, "Da bon") == NULL);
+
+    run_input("2\npw1\n\n\n", menu_change_password);            // mat khau moi rong
+    CHECK_HAS(out, "khong duoc rong");
+    strcpy(g_devices[1].token, BAD_TOKEN);
+    run_input("2\n3\ny\n", menu_set_params);
+    CHECK_HAS(out, "Token khong con hieu luc");
+    CHECK(strstr(out, "Bom van tuoi") == NULL);
+}
+
+static void test_bad_resource_replies(void){
+    const char *value[] = { "abc", "5x", "1e999", "nan", "inf", "-1" };
+    for (size_t i = 0; i < sizeof(value) / sizeof(value[0]); i++) {
+        g_ngardens = g_ndevices = 0;
+        store_add_garden("G1", "");
+        add_dev("FAKE-5", TYPE_PUMP, P_FAKE, "tok");
+        char reply[128];
+        snprintf(reply, sizeof(reply), "200 id=FAKE-5 type=PUMP total_water=%s\r\n", value[i]);
+        fake_start(reply);
+        run_input("8\n1\n0\n", menu_gardens);
+        fake_stop();
+        CHECK_HAS(out, "FAKE-5: thieu hoac sai chi so total_water");
+    }
+    // Dung ID nhung khac loai thiet bi
+    fake_start("200 id=FAKE-5 type=LIGHT\r\n");
+    run_input("8\n1\n0\n", menu_gardens);
+    fake_stop();
+    CHECK_HAS(out, "FAKE-5: phan hoi khong khop ID/loai thiet bi");
+    fake_start("200 id=FAKE-5 type=LIGHT\r\n");
+    run_input("9\n1\n2\ny\n0\n", menu_gardens);
+    fake_stop();
+    CHECK_HAS(out, "FAKE-5: that bai, phan hoi khong khop ID/loai thiet bi.");
+
+    char msg[MAX_LINE];
+    fake_start("200\r\n");                                      // chi co ma, khong co noi dung
+    CHECK_INT(device_call(&g_devices[0], msg, sizeof(msg), "INFO tok"), RC_OK);
+    fake_stop();
+    CHECK_STR(msg, "");
+}
+
+static void w_main_dir(void){
+    char *argv[] = { "controller", "-d", ret_buf };
+    ret_int = controller_main(3, argv);
+}
+
+static void test_main_unusable_data(void){
+    strcpy(ret_buf, "khong_co/con");                            // khong tao duoc thu muc
+    run_input("", w_main_dir);
+    CHECK_INT(ret_int, 1);
+    write_file("la_file", "x");
+    strcpy(ret_buf, "la_file");
+    run_input("", w_main_dir);
+    CHECK_INT(ret_int, 1);
+    mkdir("cdata3", 0700);
+    mkdir("cdata3/gardens.txt", 0700);                          // danh sach vuon khong doc duoc
+    strcpy(ret_buf, "cdata3");
+    run_input("", w_main_dir);
+    CHECK_INT(ret_int, 1);
+}
+
 static pid_t main_pid;
 static int tests_done = 0;
 
@@ -820,7 +995,14 @@ int main(int argc, char *argv[]){
     RUN_TEST(test_garden_resources);
     RUN_TEST(test_garden_power);
     RUN_TEST(test_clear_schedule);
+    RUN_TEST(test_save_messages);
+    RUN_TEST(test_input_edges);
+    RUN_TEST(test_app_id_files);
+    RUN_TEST(test_scan_odd_replies);
+    RUN_TEST(test_menu_input_edges);
+    RUN_TEST(test_bad_resource_replies);
     RUN_TEST(test_main);
+    RUN_TEST(test_main_unusable_data);
 
     tests_done = 1;
     stop_sim();

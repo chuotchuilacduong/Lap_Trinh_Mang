@@ -177,15 +177,15 @@ make load-test         # test chịu tải
 | `atomic_file.c` | 88,2% |
 | `net.c` | 96,5% |
 | `device.c` | 97,9% |
-| `device_settings.c` | 97,0% |
+| `device_settings.c` | 97,5% |
 | `sim_session.c` | 99,0% |
-| `garden_sim.c` | 94,0% |
-| `garden_store.c` | 93,8% |
-| `controller.c` | 93,4% |
+| `garden_sim.c` | 97,0% |
+| `garden_store.c` | 98,5% |
+| `controller.c` | 97,0% |
 | `device_menu.c` | 100% |
 | `garden_menu.c` | 100% |
-| `device_client.c` | 96,3% |
-| **Tổng** | **96,8%** |
+| `device_client.c` | 97,2% |
+| **Tổng** | **98,0%** |
 
 `controller_gui` có bài thử riêng (`make test-gui`), không tính vào độ phủ; phần dùng chung với `controller` (`device_client.c`, `garden_store.c`) nằm trong các test trên.
 
@@ -193,9 +193,9 @@ Báo cáo HTML nằm ở `build/coverage-html/index.html`, gồm độ phủ dò
 
 | Đại lượng | Đã chạy | Tổng | Tỷ lệ |
 |---|---|---|---|
-| Dòng thực thi | 1.730 | 1.787 | 96,8% |
+| Dòng thực thi | 1.751 | 1.787 | 98,0% |
 | Hàm | 132 | 132 | 100% |
-| Nhánh | 1.255 | 1.486 | 84,5% |
+| Nhánh | 1.393 | 1.486 | 93,7% |
 
 Phạm vi đo gồm server, `controller` dòng lệnh và phần dùng chung, không gồm `gui/`.
 

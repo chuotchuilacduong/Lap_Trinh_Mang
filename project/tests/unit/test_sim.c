@@ -352,6 +352,140 @@ static void test_restore_gardens(void){
     set_plots("", NULL);
 }
 
+/* ===================== Tu choi du lieu sai ===================== */
+
+static void test_config_rejects_bad_devices(void){
+    const char *bad[] = { "sensor a/b pw 1\n", "sensor . pw 1\n", "sensor .. pw 1\n",
+                          "sensor S1 pw 0\n", "sensor S1 pw -5\n", "sensor S1 pw 70000\n" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        write_file("bad_dev.conf", bad[i]);
+        reset_sim();
+        CHECK_INT(load_config("bad_dev.conf"), -1);
+    }
+    // Vuon khai bao ma khong co thiet bi van duoc giu; "gardens" khong phai tu khoa; dong cuoi chi co dau cach
+    write_file("odd.conf", "garden A\ngarden B\ngardens X pw 1\nsensor S1 pw 2\n   ");
+    reset_sim();
+    CHECK_INT(load_config("odd.conf"), 0);
+    CHECK_INT(n_devices, 1);
+    CHECK_INT(g_nplots, 2);
+    CHECK_STR(devices[0].plot->name, "B");
+}
+
+static void test_main_rejects_broken_files(void){
+    // Khong mo duoc file trang thai (lien ket vong): khong duoc ghi de bang mac dinh
+    write_file("e5.conf", "scan_port 19715\nsensor E5 pw 17715\n");
+    CHECK_INT(symlink("E5.state", "state/E5.state"), 0);
+    char *a1[] = { "sim", "e5.conf", "-x", "1" };
+    reset_sim();
+    CHECK_INT(sim_main(4, a1), 1);
+
+    // File phien hong: dung lai va giu nguyen file de nguoi dung kiem tra
+    write_file("e6.conf", "scan_port 19715\nsensor E6 pw 17716\n");
+    write_file("state/E6.session", "hong");
+    char *a2[] = { "sim", "e6.conf" };
+    reset_sim();
+    CHECK_INT(sim_main(2, a2), 1);
+    char buf[64];
+    read_file("state/E6.session", buf, sizeof(buf));
+    CHECK_STR(buf, "hong");
+}
+
+#define SOIL "Rau 44 20 10 50\n"
+#define ROW  "SV-A PUMP 0 -1 0 -15 0 0 0 0 0 7 0 0\n"
+
+/* Nap 1 file phien co noi dung cho truoc */
+static int load_session(Device *d, int count, const char *text){
+    write_file("state/SV-A.session", text);
+    return sim_session_load(d, count);
+}
+
+static void test_session_rejects_bad_header(void){
+    Device d;
+    dev_init(&d, DEV_PUMP, "SV-A", "pw", 1);
+    set_plots("Rau", NULL);
+    g_sim_min = 5;
+    CHECK_INT(load_session(&d, 1, "GARDEN_SESSION 2 1 10 60 1\n" SOIL ROW), 0);     // ban hop le de doi chieu
+    CHECK_INT(g_sim_min, 10);
+    CHECK(d.total_water == 7);
+
+    g_sim_min = 5;
+    const char *header[] = { "", "RAC 2 1 10 60 1", "GARDEN_SESSION 0 1 10 60 1", "GARDEN_SESSION 2 0 10 60 1",
+                             "GARDEN_SESSION 2 1 -1 60 1", "GARDEN_SESSION 2 1 4000000000000 60 1",
+                             "GARDEN_SESSION 2 1 9000000000000000000 60 1", "GARDEN_SESSION 2 1 10 -1 1",
+                             "GARDEN_SESSION 2 1 10 1440 1", "GARDEN_SESSION 2 1 10 60 x", "GARDEN_SESSION 2 1 10 60 99" };
+    for (size_t i = 0; i < sizeof(header) / sizeof(header[0]); i++) {
+        char text[512];
+        snprintf(text, sizeof(text), "%s\n" SOIL ROW, header[i]);
+        CHECK_INT(load_session(&d, 1, text), -1);
+    }
+    CHECK_INT(load_session(&d, 1, "GARDEN_SESSION 2 1 10 60 1\n"), -1);            // thieu dong vuon
+    CHECK_INT(load_session(&d, 1, "GARDEN_SESSION 2 1 10 60 1\n" SOIL ROW "thua"), -1);
+    CHECK_INT(errno, EINVAL);
+
+    const char *soil[] = { "-1 20 10 50", "101 20 10 50", "44 -1 10 50", "44 1001 10 50", "44 20 -1 50",
+                           "44 20 1001 50", "44 20 10 -1", "44 20 10 1001", "nan 20 10 50" };
+    for (size_t i = 0; i < sizeof(soil) / sizeof(soil[0]); i++) {
+        char text[512];
+        snprintf(text, sizeof(text), "GARDEN_SESSION 2 1 10 60 1\nRau %s\n" ROW, soil[i]);
+        CHECK_INT(load_session(&d, 1, text), -1);
+    }
+    CHECK_INT(g_sim_min, 5);                                                       // file hong khong lam doi gi
+    set_plots("", NULL);
+}
+
+static void test_session_rejects_bad_device_row(void){
+    Device d[2];
+    dev_init(&d[0], DEV_LIGHT, "SV-A", "pw", 1);
+    dev_init(&d[1], DEV_PUMP, "SV-B", "pw", 2);
+    set_plots("Rau", NULL);
+    g_sim_min = 5;
+    // next last_record manual last_auto light | do am N P K | nuoc phan dien   (phut hien tai = 10)
+    const char *row[] = { "-1 -1 0 -15 0 0 0 0 0 0 0 0",   "1451 -1 0 -15 0 0 0 0 0 0 0 0",
+                          "0 -2 0 -15 0 0 0 0 0 0 0 0",    "0 11 0 -15 0 0 0 0 0 0 0 0",
+                          "0 -1 -1 -15 0 0 0 0 0 0 0 0",   "0 -1 1451 -15 0 0 0 0 0 0 0 0",
+                          "0 -1 0 -16 0 0 0 0 0 0 0 0",    "0 -1 0 11 0 0 0 0 0 0 0 0",
+                          "0 -1 0 -15 2 0 0 0 0 0 0 0",    "0 -1 0 -15 -1 0 0 0 0 0 0 0",
+                          "0 -1 0 -15 0 101 0 0 0 0 0 0",
+                          "0 -1 0 -15 0 0 0 0 0 -1 0 0",   "0 -1 0 -15 0 0 0 0 0 inf 0 0",
+                          "0 -1 0 -15 0 0 0 0 0 0 -1 0",   "0 -1 0 -15 0 0 0 0 0 0 nan 0",
+                          "0 -1 0 -15 0 0 0 0 0 0 0 -1",   "0 -1 0 -15 0 0 0 0 0 0 0 inf",
+                          "0 -1 0 -15 0 0 0 0 0 0 0" };
+    char text[512];
+    for (size_t i = 0; i < sizeof(row) / sizeof(row[0]); i++) {
+        snprintf(text, sizeof(text), "GARDEN_SESSION 2 1 10 60 1\n" SOIL "SV-A LIGHT %s\n", row[i]);
+        CHECK_INT(load_session(d, 1, text), -1);
+    }
+    CHECK_INT(g_sim_min, 5);
+
+    // Danh sach thiet bi da doi -> bat dau phien moi; mot thiet bi ghi 2 lan -> file hong
+    const char *zero = "0 -1 0 -15 1 0 0 0 0 0 0 0";
+    snprintf(text, sizeof(text), "GARDEN_SESSION 2 1 10 60 1\n" SOIL "LA LIGHT %s\n", zero);
+    CHECK_INT(load_session(d, 1, text), 1);
+    snprintf(text, sizeof(text), "GARDEN_SESSION 2 1 10 60 1\n" SOIL "SV-A PUMP %s\n", zero);
+    CHECK_INT(load_session(d, 1, text), 1);
+    snprintf(text, sizeof(text), "GARDEN_SESSION 2 2 10 60 1\n" SOIL "SV-A LIGHT %s\nSV-A LIGHT %s\n", zero, zero);
+    CHECK_INT(load_session(d, 2, text), -1);
+
+    // Den dang sang: chi khoi phuc neu thiet bi con bat
+    snprintf(text, sizeof(text), "GARDEN_SESSION 2 1 10 60 1\n" SOIL "SV-A LIGHT %s\n", zero);
+    CHECK_INT(load_session(d, 1, text), 0);
+    CHECK_INT(d[0].light_state, 1);
+    d[0].power = 0;
+    CHECK_INT(load_session(d, 1, text), 0);
+    CHECK_INT(d[0].light_state, 0);
+    set_plots("", NULL);
+}
+
+static void test_session_unreadable(void){
+    Device d;
+    dev_init(&d, DEV_PUMP, "SV-C", "pw", 1);
+    CHECK_INT(mkdir("state/SV-C.session", 0700), 0);          // mo duoc nhung doc loi
+    CHECK_INT(sim_session_load(&d, 1), -1);
+    CHECK_INT(rmdir("state/SV-C.session"), 0);
+    CHECK_INT(symlink("SV-C.session", "state/SV-C.session"), 0);   // khong mo duoc
+    CHECK_INT(sim_session_load(&d, 1), -1);
+}
+
 int main(void){
     fprintf(stderr, "== test_sim ==\n");
     struct rlimit rl;
@@ -368,5 +502,10 @@ int main(void){
     RUN_TEST(test_main_loop);
     RUN_TEST(test_restore_checkpoint);
     RUN_TEST(test_restore_gardens);
+    RUN_TEST(test_config_rejects_bad_devices);
+    RUN_TEST(test_main_rejects_broken_files);
+    RUN_TEST(test_session_rejects_bad_header);
+    RUN_TEST(test_session_rejects_bad_device_row);
+    RUN_TEST(test_session_unreadable);
     return TEST_SUMMARY("test_sim");
 }

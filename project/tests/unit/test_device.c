@@ -4,6 +4,7 @@
  */
 #include "test.h"
 #include "device.h"
+#include "device_settings.h"
 #include "net.h"
 
 #include <stdarg.h>
@@ -617,6 +618,126 @@ static void test_gardens_have_separate_soil(void){
     CHECK(g_plots[1].env.humidity < 55.0 && g_plots[0].env.humidity == 70.0);
 }
 
+/* ===================== Tu choi du lieu sai ===================== */
+
+static void test_app_id_rules(void){
+    char longest[sizeof(((Session *)0)->app_id) + 1];
+    memset(longest, 'A', sizeof(longest) - 1);
+    longest[sizeof(longest) - 1] = '\0';
+    CHECK(!dev_valid_app_id(NULL));
+    CHECK(!dev_valid_app_id(""));
+    CHECK(!dev_valid_app_id("co cach"));
+    CHECK(!dev_valid_app_id("dieu\x01khien"));
+    CHECK(!dev_valid_app_id(longest));
+    CHECK(dev_valid_app_id(longest + 1));
+
+    Device d;
+    make(&d, DEV_PUMP, "RULE-1");
+    CHECK_INT(cmd(&d, "CONNECT"), RC_BAD_REQUEST);
+    CHECK_INT(cmd(&d, "CONNECT %s pw", longest), RC_BAD_REQUEST);
+}
+
+static void test_state_ignores_bad_sessions(void){
+    const char *good = "0123456789abcdef";
+    write_file("state/BADS-1.state", "type=PUMP\npassword=pw\npower=1\n"
+               "session=abc A 1\n" "session=0123456789abcdefZ F 1\n" "session=0123456789abcdeZ B 1\n" "session=1111111111111111 C -1\n"
+               "session=2222222222222222 D 1 thua\n" "session=3333333333333333 E\n"
+               "session=4444444444444444 A234567890123456789012345678901234567890123456789012345678901234 1\n"
+               "session=0123456789abcdef OK 5\n");
+    Device d;
+    make(&d, DEV_PUMP, "BADS-1");
+    CHECK_INT(dev_load_state(&d), 0);
+    CHECK_INT(cmd(&d, "INFO %s", good), RC_OK);
+    CHECK_STR(d.sessions[0].app_id, "OK");
+    CHECK_STR(d.sessions[1].token, "");                        // khong phien sai nao duoc nhan
+    const char *bad[] = { "abc", "0123456789abcdeZ", "1111111111111111", "2222222222222222",
+                          "3333333333333333", "4444444444444444" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK_INT(cmd(&d, "INFO %s", bad[i]), RC_UNAUTHORIZED);
+
+    // ID nay truoc day la loai thiet bi khac: khong dung lai token cu
+    Device other;
+    make(&other, DEV_LIGHT, "BADS-1");
+    CHECK_INT(dev_load_state(&other), 0);
+    CHECK_INT(cmd(&other, "INFO %s", good), RC_UNAUTHORIZED);
+
+    // Nhieu phien hon suc chua: chi nap MAX_SESSIONS phien dau
+    FILE *f = fopen("state/BADS-2.state", "w");
+    CHECK(f != NULL);
+    for (int i = 0; i <= MAX_SESSIONS; i++) fprintf(f, "session=%016x APP-%d 1\n", i + 1, i);
+    fclose(f);
+    make(&d, DEV_PUMP, "BADS-2");
+    CHECK_INT(dev_load_state(&d), 0);
+    CHECK_INT(cmd(&d, "INFO %016x", MAX_SESSIONS), RC_OK);
+    CHECK_INT(cmd(&d, "INFO %016x", MAX_SESSIONS + 1), RC_UNAUTHORIZED);
+
+    // Doc loi giua chung: giu nguyen thiet bi
+    CHECK_INT(mkdir("state/BADS-3.state", 0700), 0);
+    make(&d, DEV_PUMP, "BADS-3");
+    CHECK_INT(dev_load_state(&d), -1);
+    CHECK_STR(d.password, "pw");
+}
+
+static void test_reject_special_values(void){
+    Device d;
+    char tok[32];
+    make(&d, DEV_PUMP, "SPEC-1");
+    login(&d, "A", tok);
+    const char *bad[] = { "hmin=nan", "hmin=inf", "hmin=-1", "times=-1:00", "times=05:-1" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK_INT(cmd(&d, "SET %s %s", tok, bad[i]), RC_BAD_REQUEST);
+    CHECK(d.hmin == 30);
+    CHECK_INT(cmd(&d, "CHPASS %s", tok), RC_BAD_REQUEST);
+    CHECK_INT(cmd(&d, "CHPASS %s pw a\rb", tok), RC_BAD_REQUEST);   // CR se lam hong file trang thai
+    CHECK_STR(d.password, "pw");
+
+    make(&d, DEV_LIGHT, "SPEC-2");
+    login(&d, "A", tok);
+    CHECK_INT(cmd(&d, "SET %s hmin=1", tok), RC_BAD_REQUEST);
+}
+
+static void test_evicts_oldest_session(void){
+    Device d;
+    char tok[32];
+    make(&d, DEV_LIGHT, "EVICT-1");
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        snprintf(d.sessions[i].token, sizeof(d.sessions[i].token), "%016x", i + 1);
+        snprintf(d.sessions[i].app_id, sizeof(d.sessions[i].app_id), "APP-%d", i);
+        d.sessions[i].created = i == 100 ? 1 : 50;             // phien cu nhat nam o giua
+    }
+    g_sim_min = 60;
+    login(&d, "MOI", tok);
+    CHECK_STR(d.sessions[100].app_id, "MOI");
+    CHECK_INT(cmd(&d, "INFO %016x", 101), RC_UNAUTHORIZED);
+    CHECK_INT(cmd(&d, "INFO %016x", 1), RC_OK);
+}
+
+static void test_fertilizer_each_nutrient(void){
+    Device d;
+    make(&d, DEV_FERTILIZER, "NPK-1");
+    g_sim_min = 100;
+    g_plots[0].env.n = 10;                                     // chi thieu N
+    dev_tick(&d);
+    CHECK(d.total_fert == 10);
+    g_plots[0].env = (Environment){ 55, 35, 5, 32 };           // chi thieu P
+    g_sim_min = 200;
+    dev_tick(&d);
+    CHECK(d.total_fert == 20);
+}
+
+static void test_log_skips_blank_lines(void){
+    Device d;
+    char tok[32], line[512];
+    make(&d, DEV_PUMP, "BLANK-1");
+    login(&d, "A", tok);
+    fputs("\n\n", d.logf);
+    dev_log(&d, "sau dong trong");
+    CHECK_INT(cmd(&d, "LOG %s 10", tok), RC_LIST);
+    CHECK_STR(resp, "210 2");
+    for (int i = 0; i < 2; i++) CHECK_INT(recv_line(sv[1], &rsb, line, sizeof(line), 1000), 1);
+    CHECK_HAS(line, "sau dong trong");
+}
+
 int main(void){
     fprintf(stderr, "== test_device ==\n");
     mkdir("logs", 0755);
@@ -645,5 +766,11 @@ int main(void){
     RUN_TEST(test_tick_fertilizer);
     RUN_TEST(test_tick_light);
     RUN_TEST(test_gardens_have_separate_soil);
+    RUN_TEST(test_app_id_rules);
+    RUN_TEST(test_state_ignores_bad_sessions);
+    RUN_TEST(test_reject_special_values);
+    RUN_TEST(test_evicts_oldest_session);
+    RUN_TEST(test_fertilizer_each_nutrient);
+    RUN_TEST(test_log_skips_blank_lines);
     return TEST_SUMMARY("test_device");
 }
