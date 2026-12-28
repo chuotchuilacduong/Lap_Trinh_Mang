@@ -104,3 +104,12 @@ reset-data:
 	rm -rf state logs data
 
 .PHONY: all gui test test-integration check-lcov coverage-html load-test clean reset-data
+
+.PHONY: test-gui
+test-gui: $(BIN)/garden_sim $(BIN)/test_gui
+	$(PYTHON) tests/test_gui.py
+
+$(BIN)/test_gui: tests/test_gui.c $(GUI_SRC) gui/gui.h $(HEADERS) | $(BIN)
+	$(CC) $(CFLAGS) -Icontroller -Igui $$($(PKG_CONFIG) --cflags gtk+-3.0) -o $@ \
+		tests/test_gui.c $(filter-out gui/gui_main.c gui/gui_detail.c,$(GUI_SRC)) \
+		$$($(PKG_CONFIG) --libs gtk+-3.0) $(LDLIBS)

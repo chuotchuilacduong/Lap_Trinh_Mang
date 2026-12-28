@@ -45,7 +45,7 @@ static struct {
     GtkWidget *title, *location, *clock;
     GtkWidget *power_on, *power_off;
     GtkWidget *values[G_N_ELEMENTS(METRICS)], *notes[G_N_ELEMENTS(METRICS)];
-    GtkWidget *devices;
+    GtkWidget *devices, *connections, *search, *placeholder;
     DeviceRow rows[MAX_CDEVICES];
     int n_rows;
     GtkWidget *status;
@@ -242,7 +242,10 @@ static GtkWidget *build_device_row(const CDevice *d, DeviceRow *r){
     GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
     GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(line), make_label(type_name(d->type), "value"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(line), make_label(d->id, "dim-label"), FALSE, FALSE, 0);
+    GtkWidget *id = make_label(d->id, "dim-label");
+    gtk_label_set_ellipsize(GTK_LABEL(id), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_set_tooltip_text(id, d->id);
+    gtk_box_pack_start(GTK_BOX(line), id, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(text), line, FALSE, FALSE, 0);
     r->summary = make_label("", "dim-label");
     gtk_label_set_ellipsize(GTK_LABEL(r->summary), PANGO_ELLIPSIZE_END);
@@ -250,6 +253,7 @@ static GtkWidget *build_device_row(const CDevice *d, DeviceRow *r){
     gtk_box_pack_start(GTK_BOX(box), text, TRUE, TRUE, 0);
 
     r->state = make_label("", "state");
+    gtk_widget_set_valign(r->state, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(box), r->state, FALSE, FALSE, 0);
     r->power = gtk_switch_new();
     gtk_widget_set_valign(r->power, GTK_ALIGN_CENTER);
@@ -286,6 +290,40 @@ static void rebuild_gardens(void){
     gtk_widget_show_all(ui.gardens);
 }
 
+static gboolean matches_device(GtkListBoxRow *row, gpointer data){
+    (void)data;
+    const char *query = gtk_entry_get_text(GTK_ENTRY(ui.search));
+    if (!*query) return TRUE;
+    GtkWidget *child = gtk_bin_get_child(GTK_BIN(row));
+    const char *terms = g_object_get_data(G_OBJECT(child), "terms");
+    char *folded = g_utf8_casefold(query, -1);
+    gboolean match = strstr(terms, g_strstrip(folded)) != NULL;
+    g_free(folded);
+    return match;
+}
+
+static void filter_devices(void){
+    GtkListBox *list = GTK_LIST_BOX(ui.devices);
+    gtk_label_set_text(GTK_LABEL(ui.placeholder), ui.n_rows
+        ? "Không tìm thấy thiết bị phù hợp."
+        : "Vườn chưa có thiết bị. Bấm \"Quét thiết bị\" để thêm.");
+    gtk_list_box_invalidate_filter(list);
+    GtkListBoxRow *selected = gtk_list_box_get_selected_row(list);
+    if (selected && gtk_widget_get_child_visible(GTK_WIDGET(selected))) return;
+
+    GtkListBoxRow *first = NULL;
+    for (int i = 0; i < ui.n_rows; i++) {
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(list, i);
+        if (gtk_widget_get_child_visible(GTK_WIDGET(row))) {
+            first = row;
+            break;
+        }
+    }
+    gtk_list_box_select_row(list, first);
+    g_strlcpy(app.device, first ? ui.rows[gtk_list_box_row_get_index(first)].id : "", sizeof(app.device));
+    if (!ui.updating) detail_rebuild();
+}
+
 static void rebuild_devices(void){
     clear_list(ui.devices);
     ui.n_rows = 0;
@@ -296,24 +334,43 @@ static void rebuild_devices(void){
         if (strcmp(d->garden, app.garden) != 0) continue;
         if (!app.device[0]) g_strlcpy(app.device, d->id, sizeof(app.device));
         int k = ui.n_rows++;
-        gtk_list_box_insert(GTK_LIST_BOX(ui.devices), build_device_row(d, &ui.rows[k]), -1);
+        GtkWidget *child = build_device_row(d, &ui.rows[k]);
+        char *terms = g_strdup_printf("%s %s %s %s", d->id, type_name(d->type), d->type, d->ip);
+        g_object_set_data_full(G_OBJECT(child), "terms", g_utf8_casefold(terms, -1), g_free);
+        g_free(terms);
+        gtk_list_box_insert(GTK_LIST_BOX(ui.devices), child, -1);
         if (strcmp(d->id, app.device) == 0)
             gtk_list_box_select_row(GTK_LIST_BOX(ui.devices),
                                     gtk_list_box_get_row_at_index(GTK_LIST_BOX(ui.devices), k));
     }
     gtk_widget_show_all(ui.devices);
+    filter_devices();
 }
 
 void ui_refresh(void){
+    int online = 0, offline = 0, pending = 0;
     const char *day = NULL, *time = NULL;
     for (int i = 0; i < ui.n_rows; i++) {
         refresh_row(&ui.rows[i]);
         CDevice *d = store_find_device(ui.rows[i].id);
-        if (day == NULL && d && d->token[0] && live_get(d->id)->state == LIVE_ONLINE) {
+        if (!d || !d->token[0]) continue;
+        Live *live = live_get(d->id);
+        if (live->state == LIVE_OFFLINE) offline++;
+        else if (live->state != LIVE_ONLINE) pending++;
+        else online++;
+        if (day == NULL && live->state == LIVE_ONLINE) {
             day = live_value(d->id, "day");
             time = live_value(d->id, "time");
         }
     }
+    char *summary = g_strdup_printf("%d/%d trực tuyến", online, ui.n_rows);
+    char *details = g_strdup_printf("%d mất liên lạc · %d đang đọc · %d chưa kết nối",
+                                    offline, pending, ui.n_rows - online - offline - pending);
+    gtk_label_set_text(GTK_LABEL(ui.connections), summary);
+    gtk_widget_set_tooltip_text(ui.connections, details);
+    g_free(details);
+    g_free(summary);
+
     char *clock = day && time ? g_strdup_printf("Ngày %s, %s (mô phỏng)", day, time) : g_strdup("");
     gtk_label_set_text(GTK_LABEL(ui.clock), clock);
     gtk_widget_set_visible(ui.clock, *clock != '\0');
@@ -352,6 +409,7 @@ static void on_garden_selected(GtkListBox *list, GtkListBoxRow *row, gpointer da
     (void)list;
     (void)data;
     if (ui.updating || row == NULL) return;
+    gtk_entry_set_text(GTK_ENTRY(ui.search), "");
     g_strlcpy(app.garden, g_gardens[gtk_list_box_row_get_index(row)].name, sizeof(app.garden));
     show_garden();      // khong goi ui_rebuild: hang dang duoc bam se bi huy giua chung
     poll_garden();
@@ -443,6 +501,8 @@ static GtkWidget *build_garden_page(void){
     for (int i = 0; i < (int)G_N_ELEMENTS(METRICS); i++) {
         GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
         add_class(tile, "tile");
+        add_class(tile, i < 4 ? "soil" : "usage");
+        gtk_widget_set_tooltip_text(tile, METRICS[i].title);
         ui.values[i] = make_label("—", "metric");
         ui.notes[i] = make_label("", "hint");
         GtkWidget *title = make_label(METRICS[i].title, "dim-label");
@@ -457,15 +517,27 @@ static GtkWidget *build_garden_page(void){
     }
     gtk_box_pack_start(GTK_BOX(page), grid, FALSE, FALSE, 0);
 
+    GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_pack_start(GTK_BOX(toolbar), make_label("Thiết bị", "heading"), FALSE, FALSE, 0);
+    ui.connections = make_label("", "dim-label");
+    gtk_box_pack_start(GTK_BOX(toolbar), ui.connections, FALSE, FALSE, 0);
+    ui.search = gtk_search_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ui.search), "Tìm ID, loại hoặc IP");
+    gtk_entry_set_width_chars(GTK_ENTRY(ui.search), 16);
+    gtk_box_pack_end(GTK_BOX(toolbar), ui.search, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), toolbar, FALSE, FALSE, 0);
+
     ui.devices = gtk_list_box_new();
     add_class(ui.devices, "devices");
     g_signal_connect(ui.devices, "row-selected", G_CALLBACK(on_device_selected), NULL);
-    GtkWidget *none = make_label("Vườn chưa có thiết bị. Bấm \"Quét thiết bị\" để thêm.", "dim-label");
-    gtk_label_set_xalign(GTK_LABEL(none), 0.5);
-    gtk_widget_set_margin_top(none, 40);
-    gtk_widget_set_margin_bottom(none, 40);
-    gtk_widget_show(none);
-    gtk_list_box_set_placeholder(GTK_LIST_BOX(ui.devices), none);
+    ui.placeholder = make_label("", "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(ui.placeholder), 0.5);
+    gtk_widget_set_margin_top(ui.placeholder, 40);
+    gtk_widget_set_margin_bottom(ui.placeholder, 40);
+    gtk_widget_show(ui.placeholder);
+    gtk_list_box_set_placeholder(GTK_LIST_BOX(ui.devices), ui.placeholder);
+    gtk_list_box_set_filter_func(GTK_LIST_BOX(ui.devices), matches_device, NULL, NULL);
+    g_signal_connect_swapped(ui.search, "changed", G_CALLBACK(filter_devices), NULL);
     GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(sw), ui.devices);
@@ -495,19 +567,23 @@ static GtkWidget *build_empty_page(void){
 static void load_css(void){
     static const char css[] =
         ".sidebar { background: @theme_base_color; border-right: 1px solid @borders; }"
-        ".detail { border-left: 1px solid @borders; }"
+        ".detail { background: @theme_base_color; border-left: 1px solid @borders; }"
         ".title-text { font-size: 20px; font-weight: bold; }"
         ".heading { font-size: 16px; font-weight: bold; }"
         ".value { font-weight: bold; }"
         ".metric { font-size: 19px; font-weight: bold; }"
-        ".hint { font-size: 11px; opacity: 0.65; }"
+        ".hint { font-size: 12px; opacity: 0.8; }"
         ".tile { padding: 10px 12px; border: 1px solid @borders; border-radius: 8px; background: @theme_base_color; }"
+        ".tile.soil { border-top: 3px solid #339978; }"
+        ".tile.usage { border-top: 3px solid #508bc4; }"
         ".devices { border: 1px solid @borders; border-radius: 8px; }"
         ".devices row { border-bottom: 1px solid alpha(@borders, 0.6); }"
-        ".state { font-size: 12px; opacity: 0.8; }"
-        ".state.online { color: #2e8b57; opacity: 1; }"
+        ".devices row:hover { background-color: alpha(@theme_selected_bg_color, 0.09); }"
+        ".devices row:selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+        ".state { font-size: 12px; padding: 4px 8px; border-radius: 12px; background: alpha(currentColor, 0.09); }"
+        ".state.online { color: mix(@theme_fg_color, #219764, 0.65); opacity: 1; }"
         ".state.offline { color: @error_color; opacity: 1; }"
-        "row:selected .state { color: inherit; }"
+        ".devices row:selected .state { color: @theme_selected_fg_color; }"
         ".statusbar { padding: 7px 12px; border-top: 1px solid @borders; }"
         "label.error { color: @error_color; }";
     GtkCssProvider *p = gtk_css_provider_new();

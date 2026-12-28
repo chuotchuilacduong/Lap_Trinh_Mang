@@ -68,7 +68,8 @@ static struct {
     char loaded[MAX_PARAMS][128];   // gia tri luc dien form, de chi gui nhung gi nguoi dung sua
     int n_params;
     gboolean form_loaded;           // da dien gia tri hien tai vao form thong so
-    GtkWidget *log_view;
+    GtkWidget *log_view, *log_auto, *log_count;
+    guint log_generation;
     gboolean log_visible, log_loading;
     GtkWidget *password, *connect_button;
 } ui;
@@ -373,13 +374,16 @@ static GtkWidget *build_params_tab(const CDevice *d){
 /* ===================== Tab nhat ky ===================== */
 
 static void log_reply(const char *id, int code, const char *msg, const char *body, gpointer data){
-    (void)data;
+    if (GPOINTER_TO_UINT(data) != ui.log_generation) return;
     ui.log_loading = FALSE;
     if (ui.log_view == NULL || strcmp(id, ui.id) != 0) return;
     if (code != RC_LIST) {
         set_status(FALSE, "%s: %s", id, reply_text(code, msg));
         return;
     }
+    char *count = g_strdup_printf("%d dòng", atoi(msg));
+    gtk_label_set_text(GTK_LABEL(ui.log_count), count);
+    g_free(count);
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(ui.log_view));
     GtkTextIter a, b;
     gtk_text_buffer_get_bounds(buf, &a, &b);
@@ -397,12 +401,35 @@ static void log_reply(const char *id, int code, const char *msg, const char *bod
 
 static void load_log(void){
     CDevice *d = current();
-    if (d == NULL || ui.log_loading) return;
+    if (d == NULL || !ui.log_view || ui.log_loading) return;
     ui.log_loading = TRUE;
-    device_send(d, "LOG", LOG_LINES, log_reply, NULL);
+    device_send(d, "LOG", LOG_LINES, log_reply, GUINT_TO_POINTER(ui.log_generation));
+}
+
+static void toggle_auto_log(GtkToggleButton *button, gpointer data){
+    (void)data;
+    if (gtk_toggle_button_get_active(button)) load_log();
+    else {
+        // Ignore an outstanding reply so the selection and scroll position stay fixed.
+        ui.log_generation++;
+        ui.log_loading = FALSE;
+    }
 }
 
 static GtkWidget *build_log_tab(void){
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_container_set_border_width(GTK_CONTAINER(bar), 8);
+    ui.log_auto = gtk_check_button_new_with_label("Tự cập nhật");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.log_auto), TRUE);
+    g_signal_connect(ui.log_auto, "toggled", G_CALLBACK(toggle_auto_log), NULL);
+    gtk_box_pack_start(GTK_BOX(bar), ui.log_auto, FALSE, FALSE, 0);
+    ui.log_count = make_label("—", "dim-label");
+    gtk_box_pack_start(GTK_BOX(bar), ui.log_count, FALSE, FALSE, 0);
+    GtkWidget *reload = gtk_button_new_with_label("Tải lại");
+    g_signal_connect_swapped(reload, "clicked", G_CALLBACK(load_log), NULL);
+    gtk_box_pack_end(GTK_BOX(bar), reload, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
     ui.log_view = gtk_text_view_new();
     gtk_text_view_set_editable(GTK_TEXT_VIEW(ui.log_view), FALSE);
     gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(ui.log_view), FALSE);
@@ -411,7 +438,9 @@ static GtkWidget *build_log_tab(void){
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(ui.log_view), 12);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(ui.log_view), 12);
     gtk_text_view_set_pixels_below_lines(GTK_TEXT_VIEW(ui.log_view), 4);
-    return scrolled(ui.log_view);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(ui.log_view), TRUE);
+    gtk_box_pack_start(GTK_BOX(box), scrolled(ui.log_view), TRUE, TRUE, 0);
+    return box;
 }
 
 static void on_tab(GtkNotebook *nb, GtkWidget *page, guint num, gpointer data){
@@ -419,13 +448,13 @@ static void on_tab(GtkNotebook *nb, GtkWidget *page, guint num, gpointer data){
     (void)data;
     if (ui.log_view == NULL) return;    // notebook dang bi huy
     ui.log_visible = (int)num == gtk_notebook_get_n_pages(nb) - 1;
-    if (ui.log_visible) load_log();
+    if (ui.log_visible && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.log_auto))) load_log();
 }
 
 /* Nhat ky tu cap nhat khi dang mo */
 static gboolean log_tick(gpointer data){
     (void)data;
-    if (ui.log_visible) load_log();
+    if (ui.log_visible && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.log_auto))) load_log();
     return G_SOURCE_CONTINUE;
 }
 
@@ -442,6 +471,8 @@ static GtkWidget *build_menu(gboolean connected){
     GtkWidget *button = gtk_menu_button_new();
     gtk_button_set_image(GTK_BUTTON(button), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_BUTTON));
     gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(button, connected ? "Đổi mật khẩu, chuyển vườn hoặc xóa thiết bị"
+                                                  : "Chuyển vườn hoặc xóa thiết bị");
     GtkWidget *pop = gtk_popover_new(button);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_set_border_width(GTK_CONTAINER(box), 8);
@@ -473,7 +504,8 @@ void detail_rebuild(void){
         detail_refresh();
         return;
     }
-    ui.log_visible = FALSE;
+    ui.log_generation++;
+    ui.log_loading = ui.log_visible = FALSE;
     ui.log_view = ui.info_grid = ui.amount = ui.password = ui.connect_button = NULL;
     ui.n_info = ui.n_params = 0;
     g_list_free_full(children, (GDestroyNotify)gtk_widget_destroy);
